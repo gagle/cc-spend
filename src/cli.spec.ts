@@ -478,7 +478,7 @@ describe("live", () => {
     runLiveMock.mockResolvedValue(0);
     const { runCli } = await fresh();
     expect(await runCli(["live", "--once"])).toBe(0);
-    expect(runLiveMock).toHaveBeenCalledWith({ once: true });
+    expect(runLiveMock).toHaveBeenCalledWith({ once: true, json: false, session: null });
     await expect(runCli(["live", "--x"])).rejects.toThrow("Unknown live argument: --x");
   });
 });

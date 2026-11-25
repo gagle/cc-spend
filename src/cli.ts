@@ -20,7 +20,8 @@ Operations:
   insights          What to change to spend less, with $, why and the exact fix. --week (default) |
                     --month, --json, --rules (every rule explained), --snooze <rule> <N>d (0d clears)
   live              Real-time meters of every active session: $ by component, model and subagent, cache,
-                    context, limits or budget. --once prints one frame
+                    context, limits or budget. --once prints one frame, --json the advisor's data
+                    (--session <id> for one session)
   record            How you're doing: each habit against its target, last week and your start, and
                     what to fix next. Weeks start and end by themselves. --all (every week),
                     --month (month by month), --days <N> (next length), --json

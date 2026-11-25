@@ -151,6 +151,57 @@ describe("discover + readNew", () => {
   });
 });
 
+describe("liveJson", () => {
+  it("per session the advisor's numbers, cache state and tips; --session filters by id prefix", async () => {
+    const { activeSessions, liveJson, newLiveState, poll } = await fresh();
+    writeFileSync(mainFile, line("a", 1));
+    touch(mainFile, NOW);
+    const state = newLiveState(root);
+    poll(state, NOW, true);
+    const sessions = activeSessions(state, NOW);
+    const json = liveJson(sessions, NOW, { kind: "missing" }, null) as {
+      at: string;
+      sessions: Array<Record<string, unknown> & { cache: Record<string, unknown> }>;
+    };
+    expect(json.at).toBe("2026-10-18T10:00:00.000Z");
+    expect(json.sessions[0]).toMatchObject({
+      sessionId: "s1",
+      turns: 1,
+      model: "claude-opus-5-5",
+      context: 1000,
+      contextStatus: "good",
+      cache: { ttlSeconds: 300, warm: true, warmUntil: "2026-10-18T10:04:00.000Z" },
+    });
+    expect(Array.isArray(json.sessions[0]?.scores)).toBe(true);
+    expect(Array.isArray(json.sessions[0]?.tips)).toBe(true);
+    const later = liveJson(sessions, NOW + 10 * 60_000, { kind: "missing" }, "s") as typeof json;
+    expect(later.sessions[0]?.cache.warm).toBe(false);
+    expect((liveJson(sessions, NOW, { kind: "missing" }, "zz") as typeof json).sessions).toEqual(
+      [],
+    );
+    const { parseFeed } = await import("./live-render.js");
+    const withFeed = liveJson(
+      sessions,
+      NOW,
+      parseFeed('{"schemaVersion":1,"limits":{}}'),
+      "s1",
+    ) as typeof json;
+    expect(withFeed.sessions).toHaveLength(1);
+    const none = liveJson(
+      [{ ...(sessions[0] as (typeof sessions)[number]), lastMain: null }],
+      NOW,
+      { kind: "missing" },
+      null,
+    ) as typeof json;
+    expect(none.sessions[0]).toMatchObject({
+      model: null,
+      context: null,
+      contextStatus: null,
+      cache: { warm: false, warmUntil: null, recacheTokensIfCold: null },
+    });
+  });
+});
+
 describe("readFeedState", () => {
   it("missing, then ok", async () => {
     const { readFeedState } = await fresh();
@@ -178,8 +229,14 @@ describe("keys and args", () => {
 
   it("parseLiveArgs", async () => {
     const { parseLiveArgs } = await fresh();
-    expect(parseLiveArgs([])).toEqual({ once: false });
-    expect(parseLiveArgs(["--once"])).toEqual({ once: true });
+    expect(parseLiveArgs([])).toEqual({ once: false, json: false, session: null });
+    expect(parseLiveArgs(["--once"])).toEqual({ once: true, json: false, session: null });
+    expect(parseLiveArgs(["--json", "--session", "ab12"])).toEqual({
+      once: true,
+      json: true,
+      session: "ab12",
+    });
+    expect(parseLiveArgs(["--session"])).toContain("--session needs");
     expect(parseLiveArgs(["--x"])).toBe("Unknown live argument: --x");
   });
 });

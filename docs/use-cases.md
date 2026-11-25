@@ -99,7 +99,7 @@ for (new work, history re-reads, cache rebuilds) and a bar per row of `--by`;
 
 Full-screen view of every session active in the last 30 minutes, redrawn
 each second: the advisor (scorecard against a lean session, what to do now
-and why) or, with Tab, where the $ went bar by bar. `--once` prints one frame.
+and why) or, with Tab, where the $ went bar by bar. `--once` prints one frame, `--json` the advisor's data per session (`--session <id>` for one).
 Read-only. See `docs/live.md`.
 
 ## `cc-spend record`
