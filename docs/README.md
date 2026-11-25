@@ -19,6 +19,7 @@ keeps Claude Code spend predictable.
 | [live.md](./live.md)                                         | `live` meters, the advisor (scorecard, do now), `report --session` burn-up                       | real time, advisor, sparkline          |
 | [use-cases.md](./use-cases.md)                               | each operation end-to-end, calendar keys, statusline segments                                    | init, calendar, segments               |
 | [performance.md](./performance.md)                           | measured timings and what keeps the hot paths fast                                               | latency, startup                       |
+| [spec-skill.md](./spec-skill.md)                             | the `/spec` skill cc-spend ships: assets, install/update, spec folders                           | skill, spec, SPEC_HOME                 |
 | [testing-and-verification.md](./testing-and-verification.md) | coverage policy, commands, test layout, docs gate, CI                                            | vitest, e2e, CI                        |
 
 Decisions and the manual test plan: `adrs/README.md`. Vendored Claude Code

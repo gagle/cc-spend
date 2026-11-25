@@ -13,10 +13,15 @@ npm install -g @gllamas/cc-spend && cc-spend init
 ```
 
 Needs Node 24+. Install it globally (`npx` is refused: Claude Code must point
-at files that stay). `init` sets up the statusline; on Team/Enterprise it also
+at files that stay). `init` sets up the statusline and the `/spec` skill; on
+Team/Enterprise it also
 asks for your work days and cap. After that there is nothing to do: cc-spend
 reads what Claude Code already writes. Each Claude account is tracked on its
 own, under `~/.config/cc-spend/`.
+
+`/spec <change request>` in Claude Code plans a change as small tasks in
+`~/.claude/specs/` and stops; every later session goes on from its main.md
+after `/clear`, so long work does not re-read a huge context on each turn.
 
 Zero runtime dependencies. No server, no analytics, no message text stored.
 
@@ -122,7 +127,7 @@ cc-spend live         # live view of every open session (Tab: details, q: quit)
 cc-spend calendar     # work days, daily max, history (Team/Enterprise)
 cc-spend settings     # choose and order the statusline parts
 cc-spend doctor       # check Node, Claude Code, the statusline, hooks, files
-cc-spend uninstall    # remove it and restore your old statusline
+cc-spend uninstall    # remove it, restore your old statusline, remove the /spec skill
 ```
 
 ## Privacy

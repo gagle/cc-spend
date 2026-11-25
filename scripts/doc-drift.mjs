@@ -33,6 +33,7 @@ const DOC_MAP = {
     "bin/**",
   ],
   "docs/calculations.md": ["src/calc.ts", "src/clock.ts"],
+  "docs/spec-skill.md": ["src/skill-install.ts", "assets/skills/**", "src/cli.ts"],
   "docs/coach.md": [
     "src/rules.ts",
     "src/insights.ts",
@@ -122,7 +123,13 @@ const DOC_MAP = {
   ],
 };
 
-const EXEMPT_DOCS = ["adrs/**", ".claude/references/index.md", "CHANGELOG.md"];
+// The shipped skill is content for the model: its backticked paths are spec-folder files, not repo files.
+const EXEMPT_DOCS = [
+  "adrs/**",
+  ".claude/references/index.md",
+  "CHANGELOG.md",
+  "assets/skills/**/SKILL.md",
+];
 
 const EXTERNAL_DOCS = ["docs/claude-code-upstream/**"];
 

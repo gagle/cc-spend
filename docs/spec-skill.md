@@ -1,0 +1,50 @@
+# /spec skill
+
+cc-spend ships a Claude Code skill, `/spec`, next to the CLI: the CLI shows where the money goes, the skill cuts the
+turns that spend it. `/spec <change request>` plans a change as small frozen tasks in a spec folder and stops; any
+later session continues from the folder's main.md after `/clear`. The skill's own rules live in
+`assets/skills/spec/SKILL.md`; this doc covers how cc-spend ships and installs it.
+
+## Files
+
+| Asset                                  | Installed as                              | Role                                                                                                                                       |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `assets/skills/spec/SKILL.md`          | `~/.claude/skills/spec/SKILL.md`          | the skill: planning procedure, file contracts, the protocol copied into every main.md                                                      |
+| `assets/skills/spec/spec-tool.mjs`     | `~/.claude/skills/spec/spec-tool.mjs`     | spec folder bookkeeping: `new`, `next`, `add`, `state`, `log`, `status`, `task`, `checkpoint`, `commit`, `resume`, `verify`, `--self-test` |
+| `assets/skills/spec/context-check.mjs` | `~/.claude/skills/spec/context-check.mjs` | context size and checkpoint verdict from `cc-spend live --json --session <id>` (transcript fallback), exit 0/2/3/4                         |
+
+Both scripts are Node stdlib only (cc-spend already requires Node, Python is not on every Windows machine).
+`SKILL.md` is excluded from prettier (`.prettierignore`): padded tables would cost tokens on every `/spec`.
+
+## Install (`src/skill-install.ts`)
+
+`cc-spend init` asks `Install/update the /spec skill? …` after the statusline question, then calls `installSpecSkill`:
+
+1. Stamp the templates: `__SKILL_DIR__` → the absolute skill folder with forward slashes (the commands in
+   `SKILL.md` then work in bash and PowerShell), `__CC_SPEND_BIN__` → this package's `bin/cc-spend.js` as a JS string
+   literal (`context-check.mjs` runs it with `process.execPath`; a bare `cc-spend` is `cc-spend.cmd` on Windows).
+2. One content hash over the three stamped files is stamped into each marker (`cc-spend:managed v<8-hex>`), so a
+   change in any file, or a moved package, counts as a new version.
+3. `SKILL.md` already has the marker → rewrite only the files whose marker version differs; no prompt.
+   No marker (no skill, or a user's own `spec` skill) → confirm (pre-answered by `init`), back up each file it
+   replaces (`<file>.bak_<ms>`), write all three.
+
+Only the three files are written. Other files in the folder (an older `spec-tool.py`, `.state/`) are left alone, so
+specs created by an earlier copy of the skill keep working.
+
+`cc-spend uninstall` calls `uninstallSpecSkill`: when `SKILL.md` carries the marker, it removes each of the three
+files that still carries it, plus `.state/`, then the folder if it is empty. Spec folders are user data and stay.
+
+## Spec folders
+
+`spec-tool.mjs new "<words>"` creates `<SPEC_HOME>/<YYYY-MM-DD>-<slug>/`, adds `-2`, `-3`… instead of overwriting,
+runs `git init` and prints the absolute path. `SPEC_HOME` defaults to `~/.claude/specs` (`os.homedir()`, the same
+on every OS). The model never builds the path by hand. Why this location: `adrs/2026-11-25-spec-skill.md`.
+
+`context-check.mjs` keeps per-session state in `.state/<session>.json` inside its own folder.
+
+## Tests
+
+- `src/skill-install.spec.ts`: stamping, fresh / managed / foreign install, decline, uninstall, and the installed
+  tools' `--self-test` runs.
+- `e2e/cli.spec.ts`: installs from `dist/` into a sandbox HOME and runs both self-tests plus `new` on every CI OS.

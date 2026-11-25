@@ -2,7 +2,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
@@ -128,6 +128,41 @@ describe("cc-spend CLI (built)", () => {
     it("garbage on stdin still prints a line", () => {
       const home = sandbox("claude_pro");
       expect(run(home, ["--statusline-line"], "{not json").stdout).toContain("⏱");
+      rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+
+    it("the /spec skill installs from the built package and its tools run on this OS", () => {
+      const home = sandbox("claude_pro");
+      const env = { ...process.env, HOME: home, USERPROFILE: home, SPEC_HOME: "" };
+      const entry = pathToFileURL(
+        path.join(path.dirname(BIN_PATH), "..", "dist", "skill-install.js"),
+      );
+      const install = spawnSync(
+        "node",
+        [
+          "-e",
+          `import(${JSON.stringify(entry.href)}).then((m) => m.installSpecSkill(() => Promise.resolve(true)))`,
+        ],
+        { encoding: "utf8", env },
+      );
+      expect(install.stderr).toBe("");
+      const dir = path.join(home, ".claude", "skills", "spec");
+      expect(readFileSync(path.join(dir, "SKILL.md"), "utf8")).toContain(
+        `node ${dir.replaceAll("\\", "/")}/spec-tool.mjs`,
+      );
+      for (const tool of ["spec-tool.mjs", "context-check.mjs"]) {
+        const run = spawnSync("node", [path.join(dir, tool), "--self-test"], {
+          encoding: "utf8",
+          env,
+        });
+        expect(run.stdout + run.stderr).toContain("self-test done");
+        expect(run.status).toBe(0);
+      }
+      const created = spawnSync("node", [path.join(dir, "spec-tool.mjs"), "new", "e2e goal"], {
+        encoding: "utf8",
+        env,
+      });
+      expect(created.stdout.trim().startsWith(path.join(home, ".claude", "specs"))).toBe(true);
       rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     });
 

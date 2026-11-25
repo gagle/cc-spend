@@ -7,11 +7,13 @@ import type { StatuslineInstallResult } from "./statusline-install.js";
 const USAGE = `cc-spend <operation> [flags]
 
 Operations:
-  init              First-run setup: install the statusline, pick work days and the monthly cap
+  init              First-run setup: install the statusline and the /spec skill, pick work days and the
+                    monthly cap
   statusline        Install/update the live usage statusline in ~/.claude/statusline.mjs
   calendar          Open the live terminal calendar: stats, laboral days, day-$ edit (Team/Enterprise)
   settings          Arrange the statusline: which parts show, in what order, on how many lines
-  uninstall         Remove the managed statusline and restore your previous settings.json statusLine
+  uninstall         Remove the managed statusline (restore your previous settings.json statusLine) and
+                    the /spec skill
   doctor            Check Node, Claude Code, the statusline, hooks and every account's files
   report [period]   Where the $ went: total and trend, $ per day, what it paid for, a bar per row.
                     period: today | week | month | 30d | YYYY-MM (default week).
@@ -51,7 +53,7 @@ async function askYesNo(question: string): Promise<boolean> {
 
 /**
  * First-run setup, all in the terminal: install the statusline (it is what detects the plan and captures
- * spend), then — for a dollar-budget plan — offer Mon–Fri laboral days for this month and the next, and
+ * spend) and the /spec skill, then — for a dollar-budget plan — offer Mon–Fri laboral days for this month and the next, and
  * open the calendar to adjust days and the cap. Pro/Max stop after the statusline.
  */
 async function runInitOperation(): Promise<number> {
@@ -73,6 +75,15 @@ async function runInitOperation(): Promise<number> {
   } else {
     const { installCaptureOnly } = await import("./statusline-capture-install.js");
     await installCaptureOnly();
+  }
+
+  if (
+    await askYesNo(
+      "Install/update the /spec skill? It plans a change as small tasks that resume after /clear. (recommended)",
+    )
+  ) {
+    const { formatSkillInstallMessage, installSpecSkill } = await import("./skill-install.js");
+    console.log(formatSkillInstallMessage(await installSpecSkill(() => Promise.resolve(true))));
   }
 
   const { promptCacheTtl, setPromptCacheTtl } = await import("./statusline-shared.js");
@@ -164,6 +175,8 @@ async function runUninstallOperation(): Promise<number> {
       ? `Removed the managed statusline.${result.restoredFrom ? ` Restored statusLine from ${result.restoredFrom}.` : " Removed statusLine from settings.json."}`
       : "Nothing to remove — the managed statusline is not installed.",
   );
+  const { uninstallSpecSkill, SPEC_SKILL_DIR } = await import("./skill-install.js");
+  if (uninstallSpecSkill()) console.log(`Removed the /spec skill from ${SPEC_SKILL_DIR}.`);
   return 0;
 }
 
