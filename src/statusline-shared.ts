@@ -193,13 +193,3 @@ export function ensureManagedHooks(binPath: string | null): void {
   if (JSON.stringify(nextSettings) === JSON.stringify(settings)) return;
   writeSettings(nextSettings);
 }
-
-/** `promptCacheTtl` from ~/.claude/settings.json (Claude Code v2.1.242+), undefined when unset. */
-export function promptCacheTtl(): string | undefined {
-  const value = readJsonFile(SETTINGS_FILE).promptCacheTtl;
-  return typeof value === "string" ? value : undefined;
-}
-
-export function setPromptCacheTtl(ttl: "5m" | "1h"): void {
-  writeSettings({ ...readJsonFile(SETTINGS_FILE), promptCacheTtl: ttl });
-}

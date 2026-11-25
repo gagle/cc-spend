@@ -23,7 +23,7 @@ Types live in `src/interfaces/config.interface.ts` and
 ~/.claude/statusline.mjs                 the managed shim (from assets/statusline.mjs)
 ~/.claude/skills/spec/                   /spec skill: SKILL.md, spec-tool.mjs, context-check.mjs (from assets/skills/spec/), .state/
 ~/.claude/specs/<date>-<slug>/           spec folders (SPEC_HOME overrides; user data, uninstall keeps them)
-~/.claude/settings.json                  statusLine { type, command, refreshInterval 30 }, hooks.UserPromptSubmit gate, hooks.PreModelSwitch cost, subagentStatusLine, promptCacheTtl
+~/.claude/settings.json                  statusLine { type, command, refreshInterval 30 }, hooks.UserPromptSubmit gate, hooks.PreModelSwitch cost, subagentStatusLine
 ```
 
 Before the rename to cc-spend the root was `~/.config/cc-daily-usage/`; `moveLegacyRootDir` moves it once.

@@ -86,17 +86,6 @@ async function runInitOperation(): Promise<number> {
     console.log(formatSkillInstallMessage(await installSpecSkill(() => Promise.resolve(true))));
   }
 
-  const { promptCacheTtl, setPromptCacheTtl } = await import("./statusline-shared.js");
-  if (
-    promptCacheTtl() === undefined &&
-    (await askYesNo(
-      "Keep the prompt cache 1 hour instead of 5 minutes? A 5–60 min break then no longer re-sends the whole conversation (cache writes cost 2× instead of 1.25×). (recommended)",
-    ))
-  ) {
-    setPromptCacheTtl("1h");
-    console.log('Set "promptCacheTtl": "1h" in ~/.claude/settings.json (applies to new sessions).');
-  }
-
   const config = loadConfig(key);
   const planType = account?.organizationType ?? config.planType ?? null;
   const hasBudget = classifyHasSpendCap(planType) ?? config.hasSpendCap;

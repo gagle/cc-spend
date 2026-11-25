@@ -132,8 +132,9 @@ The hook never fails a switch: errors print nothing and exit 0 (a timed-out
 
 ## 1-hour TTL
 
-`init` offers `"promptCacheTtl": "1h"` in `~/.claude/settings.json` when it is
-unset. With a 5-minute TTL any break over 5 minutes is a full miss; with 1h,
+`init` does not set `"promptCacheTtl"`: unset, Claude Code (2.1.325) picks 1h on
+a Claude subscription within its usage limits and 5m on an API key, Bedrock,
+Vertex or Foundry. With a 5-minute TTL any break over 5 minutes is a full miss; with 1h,
 writes cost 2× instead of 1.25×, but a turn writes only its new tokens, so
 for large sessions with breaks it is far cheaper.
 

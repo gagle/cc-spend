@@ -12,12 +12,11 @@ and hooks would point at files that are cleared later) and ask for
 1. Prints the resolved account.
 2. Asks to install the statusline (Y → full shim + prompt gate hook, n → capture-only line).
 3. Asks to install/update the `/spec` skill (`docs/spec-skill.md`).
-4. Offers `"promptCacheTtl": "1h"` when unset (see `docs/prompt-cache.md`).
-5. Pro/Max: stops ("nothing else to configure").
-6. Plan unknown: says to start one Claude Code session first.
-7. Team/Enterprise (or unknown): if this or next month has no laboral days,
+4. Pro/Max: stops ("nothing else to configure").
+5. Plan unknown: says to start one Claude Code session first.
+6. Team/Enterprise (or unknown): if this or next month has no laboral days,
    offers Monday–Friday for both.
-8. Team/Enterprise on a TTY: opens the calendar to adjust holidays and the cap.
+7. Team/Enterprise on a TTY: opens the calendar to adjust holidays and the cap.
 
 ## `cc-spend statusline`
 

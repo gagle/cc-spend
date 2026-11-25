@@ -116,14 +116,9 @@ vi.mock("./statusline-capture-install.js", () => ({
 }));
 
 const confirmAnswers: Array<boolean> = [];
-const ttl: { value: string | undefined } = { value: undefined };
 vi.mock("./statusline-shared.js", async (importOriginal) => ({
   ...(await importOriginal<typeof SharedModule>()),
   defaultConfirm: () => Promise.resolve(confirmAnswers.shift() ?? false),
-  promptCacheTtl: () => ttl.value,
-  setPromptCacheTtl: (value: string) => {
-    ttl.value = value;
-  },
 }));
 
 const runCalendarTuiMock = vi.fn().mockResolvedValue(0);
@@ -183,7 +178,6 @@ beforeEach(() => {
   });
   uninstallSpecSkillMock.mockReturnValue(false);
   confirmAnswers.length = 0;
-  ttl.value = undefined;
   runCalendarTuiMock.mockResolvedValue(0);
   installCaptureOnlyMock.mockResolvedValue({ installed: true, backupPath: null });
   runStatuslineLineMock.mockResolvedValue(0);
@@ -536,11 +530,10 @@ describe("calendar", () => {
 describe("init", () => {
   it("enterprise on a TTY: statusline, Mon–Fri for this and next month, then the calendar", async () => {
     setTty(true);
-    confirmAnswers.push(true, true, true, true);
+    confirmAnswers.push(true, true, true);
     const { runCli } = await fresh();
     expect(await runCli(["init"])).toBe(0);
     expect(logs).toContain("Installed the /spec skill (vabcd1234).");
-    expect(ttl.value).toBe("1h");
     expect(installStatuslineMock).toHaveBeenCalled();
     const config = JSON.parse(readFileSync(configFile(), "utf8")) as {
       laboralDays: Record<string, Record<string, Array<number>>>;
@@ -578,7 +571,7 @@ describe("init", () => {
       configFile(),
       JSON.stringify({ monthlyCap: 9, laboralDays: { "2026": { "10": [1], "11": [2] } } }),
     );
-    confirmAnswers.push(true, true, false, true);
+    confirmAnswers.push(true, true, true);
     const { runCli } = await fresh();
     await runCli(["init"]);
     expect(confirmAnswers).toEqual([true]); // weekday answer never consumed
@@ -586,22 +579,13 @@ describe("init", () => {
 
   it("December rolls the second month into January", async () => {
     vi.setSystemTime(new Date("2026-12-15T10:00:00.000Z"));
-    confirmAnswers.push(true, true, false, true);
+    confirmAnswers.push(true, true, true);
     const { runCli } = await fresh();
     await runCli(["init"]);
     const config = JSON.parse(readFileSync(configFile(), "utf8")) as {
       laboralDays: Record<string, Record<string, Array<number>>>;
     };
     expect(config.laboralDays["2027"]?.["1"]).toBeDefined();
-  });
-
-  it("a TTL already set is not asked again", async () => {
-    ttl.value = "5m";
-    accountMock.mockReturnValue({ ...ENTERPRISE, organizationType: "claude_pro" });
-    confirmAnswers.push(true, true, true);
-    const { runCli } = await fresh();
-    await runCli(["init"]);
-    expect(confirmAnswers).toEqual([true]);
   });
 
   it("Pro stops after the statusline", async () => {

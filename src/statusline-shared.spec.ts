@@ -136,7 +136,7 @@ describe("defaultConfirm", () => {
     expect(close).toHaveBeenCalled();
   });
 
-  describe("refresh interval, prompt gate hook, cache TTL", () => {
+  describe("refresh interval, prompt gate hook", () => {
     const readSettings = (file: string): Record<string, unknown> =>
       JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
 
@@ -216,16 +216,6 @@ describe("defaultConfirm", () => {
       writeFileSync(SETTINGS_FILE, JSON.stringify({ hooks: { Stop: [{ hooks: [] }] } }));
       ensureManagedHooks(null);
       expect(readSettings(SETTINGS_FILE).hooks).toEqual({ Stop: [{ hooks: [] }] });
-    });
-
-    it("promptCacheTtl reads and writes settings.json", async () => {
-      const { promptCacheTtl, setPromptCacheTtl, SETTINGS_FILE } = await freshModule();
-      expect(promptCacheTtl()).toBeUndefined();
-      writeFileSync(SETTINGS_FILE, JSON.stringify({ keep: true, promptCacheTtl: 5 }));
-      expect(promptCacheTtl()).toBeUndefined();
-      setPromptCacheTtl("1h");
-      expect(promptCacheTtl()).toBe("1h");
-      expect(readSettings(SETTINGS_FILE).keep).toBe(true);
     });
   });
 });
