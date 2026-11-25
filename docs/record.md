@@ -121,6 +121,13 @@ transcript still on disk; a day whose transcripts are gone keeps its old counts.
     rules.
 - `--all`: one row per baseline, closed and live record, with a trend per
   habit on the same fixed scale. `--json`: every snapshot with its habit `values`.
+- `--month` (`monthView`, `formatMonths`): one row per calendar month of local
+  days, the last 12 (`MONTHS_SHOWN`) that have turns, this month up to today
+  (`monthRanges`). Each row: habits, $ total, $ per day and how many habits
+  beat the month before (`habitsBetter`; not before day 3 of this month).
+  Calculated on each run from `snapshotFor`, never saved. It does not mark a
+  closed record seen; `--days N` still saves. `--all` with `--month` is an
+  error. `--month --json`: `{ today, months }` with habit `values`.
 - Statusline: `feed.json.record.notice` (`recordNotice`), e.g.
   `» record #2 done: 4/5 habits better · focus ✔ · cc-spend record` (`focus ✖`
   when it slipped, nothing when unchanged), comes before the weekly finding in

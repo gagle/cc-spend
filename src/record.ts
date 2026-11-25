@@ -939,17 +939,138 @@ export function formatAll(view: RecordView, color: boolean): string {
   ].join("\n");
 }
 
+// ── months ──
+
+/** Calendar months `record --month` looks at, this one included. */
+export const MONTHS_SHOWN = 12;
+
+/** `count` local calendar months up to `today`'s, oldest first; `days` is what rates divide by (the whole
+ * month, or the days so far for this one). */
+export function monthRanges(
+  today: string,
+  count: number,
+): ReadonlyArray<{ readonly from: string; readonly to: string; readonly days: number }> {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const ranges = [];
+  for (let back = count - 1; back >= 0; back--) {
+    const first = new Date(year, month - 1 - back, 1);
+    const from = `${String(first.getFullYear())}-${String(first.getMonth() + 1).padStart(2, "0")}-01`;
+    const to = back === 0 ? today : addDays(from, monthDays(from) - 1);
+    ranges.push({ from, to, days: daysBetween(from, to) });
+  }
+  return ranges;
+}
+
+/** Days in the calendar month of `day`. */
+function monthDays(day: string): number {
+  return new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0).getDate();
+}
+
+export interface MonthView {
+  readonly months: ReadonlyArray<Snapshot>; // oldest first, only months with use
+  readonly today: string;
+}
+
+/** "Nov 2026" */
+function monthName(day: string): string {
+  return `${MONTHS[Number(day.slice(5, 7)) - 1] as string} ${day.slice(0, 4)}`;
+}
+
+/** `cc-spend record --month`: one row per calendar month, each habit, $ and how many habits beat the month before. */
+export function formatMonths(view: MonthView, color: boolean): string {
+  const paint = painter(color);
+  const { months, today } = view;
+  if (months.length === 0) return `No use in the last ${String(MONTHS_SHOWN)} months.`;
+  const shown = METRICS.filter((metric) => metric.id !== "reread");
+  const label: Record<Metric, string> = {
+    perMTok: "cost/M",
+    avoidable: "wasted",
+    cacheReads: "hits",
+    resend: "rebuilt",
+    reread: "re-read",
+  };
+  const head = [
+    pad(" month", 11),
+    ...shown.map((metric) => pad(label[metric.id], 8, true)),
+    pad("$ total", 10, true),
+    pad("$/day", 8, true),
+    "  vs month before",
+  ].join("");
+  const isLive = (snapshot: Snapshot): boolean => snapshot.from.slice(0, 7) === today.slice(0, 7);
+  const lines = months.map((snapshot, index) => {
+    const live = isLive(snapshot);
+    const before = months[index - 1];
+    const early = live && snapshot.days < SETTLE_DAYS;
+    const score = before && !early ? habitsBetter(before, snapshot) : null;
+    const versus =
+      score === null || score.of === 0
+        ? ""
+        : paint(
+            score.better * 2 >= score.of ? GREEN : RED,
+            `${String(score.better)} of ${String(score.of)} better`,
+          ) + (live ? paint(DIM, " so far") : "");
+    return [
+      pad(` ${monthName(snapshot.from)}`, 11),
+      ...shown.map((metric) => {
+        const value = metricValue(snapshot, metric.id);
+        return pad(aimPaint(metric, value, valueText(metric, value), paint), 8, true);
+      }),
+      pad(`${money(snapshot.usd)}${live ? "…" : ""}`, 10, true),
+      pad(money(snapshot.usd / Math.max(1, snapshot.days)), 8, true),
+      `  ${versus}`,
+    ]
+      .join("")
+      .trimEnd();
+  });
+  const trend = [
+    pad(" trend", 11),
+    ...shown.map((metric) =>
+      pad(
+        trendline(
+          metric,
+          months.map((snapshot) => metricValue(snapshot, metric.id)),
+        ),
+        8,
+        true,
+      ),
+    ),
+  ].join("");
+  const live = months.at(-1);
+  const footer =
+    live && isLive(live)
+      ? `This month: day ${String(live.days)} of ${String(monthDays(live.from))}. `
+      : "";
+  return [
+    paint(BOLD, "MONTHS") + paint(DIM, "  habits by calendar month"),
+    "",
+    paint(BOLD, head),
+    ...lines,
+    paint(DIM, trend),
+    "",
+    paint(DIM, `${footer}Week by week: cc-spend record --all`),
+  ].join("\n");
+}
+
+/** A snapshot with its habit values, for `--json`. */
+function withValues(snapshot: Snapshot | null | undefined): unknown {
+  return snapshot
+    ? {
+        ...snapshot,
+        values: Object.fromEntries(
+          METRICS.map((metric) => [metric.id, metricValue(snapshot, metric.id)]),
+        ),
+      }
+    : null;
+}
+
+/** `--month --json`: every month's snapshot with its habit values. */
+export function monthsJson(view: MonthView): unknown {
+  return { today: view.today, months: view.months.map(withValues) };
+}
+
 /** `--json`: every snapshot with its habit values. */
 export function recordJson(view: RecordView): unknown {
-  const withValues = (snapshot: Snapshot | null | undefined): unknown =>
-    snapshot
-      ? {
-          ...snapshot,
-          values: Object.fromEntries(
-            METRICS.map((metric) => [metric.id, metricValue(snapshot, metric.id)]),
-          ),
-        }
-      : null;
   return {
     days: view.file.days,
     baseline: withValues(view.file.baseline),

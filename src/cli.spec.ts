@@ -67,6 +67,7 @@ const saveRecordsMock = vi.fn();
 vi.mock("./record-store.js", async (importOriginal) => ({
   ...(await importOriginal<typeof RecordStoreModule>()),
   advanceRecord: () => advanceRecordMock() as unknown,
+  monthView: () => ({ months: [], today: "2026-11-12" }),
   saveRecords: (...args: Array<unknown>) => saveRecordsMock(...args) as unknown,
   recordView: (_key: string, file: RecordsFile) => ({
     view: { file, live: null, today: "2026-11-12", closedNow: null },
@@ -459,6 +460,16 @@ describe("record", () => {
     expect(log).toHaveBeenLastCalledWith("\nThe next record lasts 14 days.");
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("Another index pass"));
     await expect(runCli(["record", "--x"])).rejects.toThrow("Unknown record argument: --x");
+    saveRecordsMock.mockClear();
+    expect(await runCli(["record", "--month"])).toBe(0);
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining("No use in the last 12 months"));
+    expect(saveRecordsMock).not.toHaveBeenCalled();
+    expect(await runCli(["record", "--month", "--json", "--days", "14"])).toBe(0);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('"months": []'));
+    expect(saveRecordsMock).toHaveBeenLastCalledWith(
+      "dev_example_com",
+      expect.objectContaining({ days: 14 }),
+    );
   });
 });
 

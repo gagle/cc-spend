@@ -23,7 +23,7 @@ Operations:
                     context, limits or budget. --once prints one frame
   record            How you're doing: each habit against its target, last week and your start, and
                     what to fix next. Weeks start and end by themselves. --all (every week),
-                    --days <N> (next length), --json
+                    --month (month by month), --days <N> (next length), --json
 
 Flags:
   -h, --help        Print this help and exit
@@ -326,12 +326,23 @@ async function runRecordOperation(argv: ReadonlyArray<string>): Promise<number> 
   if (!catchUp({ now })) console.error("Another index pass is running; numbers may lag.");
   const advanced = store.advanceRecord(key, now);
   const file = args.days === null ? advanced : { ...advanced, days: args.days };
-  const { view, seen } = store.recordView(key, file, now);
-  store.saveRecords(key, seen);
-  await writeFeed(key, now); // clears the statusline's "record done" note
   const color = process.stdout.isTTY && process.env.NO_COLOR === undefined;
-  if (args.json) console.log(JSON.stringify(record.recordJson(view), null, 2));
-  else console.log(args.all ? record.formatAll(view, color) : record.formatRecord(view, color));
+  if (args.month) {
+    // Months show no closed record, so the "record done" note stays; only a new --days is saved.
+    if (args.days !== null) store.saveRecords(key, file);
+    const months = store.monthView(key, now);
+    console.log(
+      args.json
+        ? JSON.stringify(record.monthsJson(months), null, 2)
+        : record.formatMonths(months, color),
+    );
+  } else {
+    const { view, seen } = store.recordView(key, file, now);
+    store.saveRecords(key, seen);
+    await writeFeed(key, now); // clears the statusline's "record done" note
+    if (args.json) console.log(JSON.stringify(record.recordJson(view), null, 2));
+    else console.log(args.all ? record.formatAll(view, color) : record.formatRecord(view, color));
+  }
   if (args.days !== null) console.log(`\nThe next record lasts ${String(args.days)} days.`);
   return 0;
 }

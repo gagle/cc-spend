@@ -230,17 +230,34 @@ describe("advanceRecord and recordFeed", () => {
 describe("parseRecordArgs", () => {
   it("--all, --json, --days N; errors", async () => {
     const { parseRecordArgs } = await fresh();
-    expect(parseRecordArgs([])).toEqual({ all: false, json: false, days: null });
+    expect(parseRecordArgs([])).toEqual({ all: false, month: false, json: false, days: null });
     expect(parseRecordArgs(["--all", "--json", "--days", "14"])).toEqual({
       all: true,
+      month: false,
       json: true,
       days: 14,
     });
+    expect(parseRecordArgs(["--month"])).toMatchObject({ month: true, all: false });
+    expect(parseRecordArgs(["--month", "--all"])).toContain("two views");
     expect(parseRecordArgs(["--days"])).toContain("--days needs");
     expect(parseRecordArgs(["--days", "0"])).toContain("--days needs");
     expect(parseRecordArgs(["--days", "91"])).toContain("--days needs");
     expect(parseRecordArgs(["--days", "2.5"])).toContain("--days needs");
     expect(parseRecordArgs(["--x"])).toBe("Unknown record argument: --x");
+  });
+});
+
+describe("monthView", () => {
+  it("one snapshot per calendar month with use, this one up to today", async () => {
+    writeIndex();
+    const { monthView } = await fresh();
+    const view = monthView("acct", NOW);
+    expect(view.today).toBe("2026-11-12");
+    expect(view.months).toHaveLength(1);
+    expect(view.months[0]).toMatchObject({ from: "2026-11-01", to: "2026-11-12", days: 12 });
+    expect(monthView("acct", new Date("2027-01-15T12:00:00.000Z")).months).toEqual([
+      expect.objectContaining({ from: "2026-11-01", to: "2026-11-30", days: 30 }),
+    ]);
   });
 });
 

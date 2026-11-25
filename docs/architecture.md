@@ -77,8 +77,8 @@ session-model.ts       pure per-session model from transcript turns ($ split, ti
 live-render.ts         pure frame of `live`; summary rows shared with `report --session`
 live-tui.ts            `live`: tails active transcripts, reads feed.json, 1 s redraw loop (read-only)
 session-report.ts      `report --session`: one session's files → burn-up and summary
-record.ts              pure record: snapshots, habit scores, lifecycle, the `record` screen
-record-store.ts        records.json, snapshots from the index, `advanceRecord`, `record` args
+record.ts              pure record: snapshots, habit scores, lifecycle, the `record` and `--month` screens
+record-store.ts        records.json, snapshots from the index, `advanceRecord`, `monthView`, `record` args
 ```
 
 `live` and `report --session` read transcripts on their own; they never write

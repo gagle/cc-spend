@@ -108,7 +108,7 @@ How you're doing: each habit against its target, last week and your start (the
 7 days before record #1), with a trend, what to fix next and the week's focus.
 Records (7 days by default) start and end by themselves in the background
 refresher; this command only shows them. `--all` lists every
-record, `--days N` sets the next one's length, `--json` prints the data. Running
+record, `--month` shows the habits month by month, `--days N` sets the next one's length, `--json` prints the data. Running
 it clears the statusline's `» record #N done …` note. See `docs/record.md`.
 
 ## `cc-spend insights`

@@ -79,7 +79,7 @@ busy week does not look worse.
 Each week gets one focus (your costliest habit), and the advisor follows your
 trend: a habit that got worse than last week moves to the top of `insights`
 and of the statusline tip (`▲ up on last week`). `--all` lists every week,
-`--days 14` changes the length.
+`--month` shows month by month, `--days 14` changes the length.
 
 ## What `insights` checks
 
@@ -116,7 +116,7 @@ measured the $ per 1%.
 cc-spend init         # first-run setup
 cc-spend statusline   # install or update the statusline
 cc-spend insights     # what to change to spend less, with $ and the fix
-cc-spend record       # how you're doing: habits vs target, last week and your start (--all, --days N)
+cc-spend record       # how you're doing: habits vs target, last week and your start (--all, --month, --days N)
 cc-spend report       # where the $ went: trend, $ per day, bars by model, project, … (--by, --session <id>)
 cc-spend live         # live view of every open session (Tab: details, q: quit)
 cc-spend calendar     # work days, daily max, history (Team/Enterprise)
