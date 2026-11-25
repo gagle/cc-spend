@@ -188,6 +188,7 @@ export interface RecordArgs {
   readonly month: boolean;
   readonly json: boolean;
   readonly days: number | null; // length of the next record
+  readonly account: string | null; // null = the active account
 }
 
 export function parseRecordArgs(argv: ReadonlyArray<string>): RecordArgs | string {
@@ -195,10 +196,14 @@ export function parseRecordArgs(argv: ReadonlyArray<string>): RecordArgs | strin
   let month = false;
   let json = false;
   let days: number | null = null;
+  let account: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--all") all = true;
-    else if (arg === "--month") month = true;
+    else if (arg === "--account") {
+      account = argv[++i] ?? "";
+      if (account === "") return "--account needs an account key";
+    } else if (arg === "--month") month = true;
     else if (arg === "--json") json = true;
     else if (arg === "--days") {
       const value = Number(argv[i + 1]);
@@ -209,7 +214,7 @@ export function parseRecordArgs(argv: ReadonlyArray<string>): RecordArgs | strin
     } else return `Unknown record argument: ${String(arg)}`;
   }
   if (all && month) return "--all and --month are two views: pick one";
-  return { all, month, json, days };
+  return { all, month, json, days, account };
 }
 
 /** `cc-spend record --month`: the last MONTHS_SHOWN calendar months that have use, this one so far. */

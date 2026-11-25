@@ -5,8 +5,11 @@
 // Exit 0 = ok (go on, a new task too), 3 = too big to start a new task (stop, fresh session), 2 = checkpoint now
 // (write it, verify it, stop, the user runs /clear), 4 = the context was compacted since the last run (re-read the
 // newest checkpoint section, then go on).
-// Per session state (<this folder>/.state/<session>.json): last tokens seen and whether a checkpoint was saved
-// in this cycle (`--mark` after writing it). A saved checkpoint turns exit 2 into 3 «checkpointed: stop».
+// Per session state (<this folder>/.state/<session>.json): last tokens seen, the newest compaction marker and
+// whether a checkpoint was saved in this cycle (`--mark` after writing it). A saved checkpoint turns exit 2 into
+// 3 «checkpointed: stop». State files older than STATE_DAYS are removed.
+// Compaction: Claude Code writes a `system` row with `subtype: "compact_boundary"` to the transcript; a new one
+// since the last run = compacted. Without a readable transcript, a token drop of COMPACT_DROP counts instead.
 //
 // Cost model (cc-spend docs/prompt-cache.md, Opus 5.5): a warm turn re-reads the context at 0.05× input; a cold one
 // rewrites it at 1.25× (5m TTL) or 2× (1h TTL); a fresh session writes only its own start (F) once.
@@ -20,7 +23,19 @@
 // Source: `cc-spend live --json --session <id>` (the advisor the statusline uses: context, cache warm/TTL, tips);
 // falls back to reading the transcript when cc-spend is missing or fails.
 // Override: SPEC_CHECKPOINT_TOKENS, SPEC_NEW_TASK_TOKENS.
-import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,13 +44,63 @@ import assert from "node:assert/strict";
 
 const CHECKPOINT_AT = Number(process.env.SPEC_CHECKPOINT_TOKENS ?? 150_000);
 const NEW_TASK_MAX = Number(process.env.SPEC_NEW_TASK_TOKENS ?? 100_000);
-const COMPACT_DROP = 30_000; // ponytail: a compaction is inferred from the token drop (no verified transcript marker)
+const COMPACT_DROP = 30_000; // fallback only: no transcript to read the compact_boundary row from
+const STATE_DAYS = 7;
+const TAIL_BYTES = 4 * 1024 * 1024; // the newest rows are all this reads of a long transcript
 
-// state = { last, marked } of the previous run (or null)
-export function step(state, tokens, mark) {
-  const compacted = !!state && tokens < state.last - COMPACT_DROP;
+// state = { last, marked, boundary } of the previous run (or null); boundary = newest compact_boundary id seen
+// (null: none found now, so the token drop decides)
+export function step(state, tokens, mark, boundary = null) {
+  const byMarker = boundary !== null && !!state && state.boundary !== undefined;
+  const compacted = byMarker
+    ? boundary !== state.boundary
+    : !!state && tokens < state.last - COMPACT_DROP;
   const marked = mark || (!!state && state.marked && !compacted);
-  return { state: { last: tokens, marked }, compacted, marked };
+  return {
+    state: { last: tokens, marked, boundary: boundary ?? state?.boundary ?? null },
+    compacted,
+    marked,
+  };
+}
+
+// The newest compact_boundary row's uuid (or timestamp); null when the text holds none.
+export function boundaryOf(jsonlText) {
+  const lines = jsonlText.trimEnd().split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes("compact_boundary")) continue;
+    try {
+      const row = JSON.parse(lines[i]);
+      if (row?.type === "system" && row.subtype === "compact_boundary")
+        return row.uuid ?? row.timestamp ?? null;
+    } catch {
+      /* a cut first line */
+    }
+  }
+  return null;
+}
+
+// The last `bytes` of a file, from the first whole line.
+export function tail(file, bytes = TAIL_BYTES) {
+  const fd = openSync(file, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    const text = buf.toString("utf8");
+    return start === 0 ? text : text.slice(text.indexOf("\n") + 1);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Removes state files of sessions not seen for STATE_DAYS.
+export function prune(dir, nowMs = Date.now()) {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const file = join(dir, name);
+    if (nowMs - statSync(file).mtimeMs > STATE_DAYS * 86_400_000) rmSync(file, { force: true });
+  }
 }
 
 // The newest main-thread assistant row: context tokens, when, and the cache TTL its writes used.
@@ -119,6 +184,7 @@ function advisor(id) {
 
 function transcript(id) {
   const root = join(homedir(), ".claude", "projects");
+  if (!existsSync(root)) return null;
   for (const dir of readdirSync(root)) {
     const f = join(root, dir, `${id}.jsonl`);
     if (existsSync(f)) return f;
@@ -185,6 +251,33 @@ if (process.argv.includes("--self-test")) {
     advisorCommand("/p/bin/cc-spend.js")[0] === process.execPath,
     "stamped: this Node runs the bin",
   );
+  const boundary = (uuid) =>
+    JSON.stringify({ type: "system", subtype: "compact_boundary", uuid, timestamp: "t" });
+  assert.ok(
+    boundaryOf([boundary("b1"), row(1, 1, 0), boundary("b2"), row(1, 1, 0)].join("\n")) === "b2",
+  );
+  assert.ok(boundaryOf(text) === null, "no boundary");
+  assert.ok(
+    step({ last: 150_000, marked: true, boundary: "b1" }, 149_000, false, "b2").compacted,
+    "new marker",
+  );
+  assert.ok(
+    step({ last: 160_000, marked: true, boundary: "b1" }, 52_000, false, "b1").compacted === false,
+    "same marker: a drop alone is not a compaction",
+  );
+  assert.ok(
+    step({ last: 160_000, marked: false }, 52_000, false, "b1").compacted,
+    "old state: token drop",
+  );
+  const tmp = join(dirname(fileURLToPath(import.meta.url)), ".state-self-test");
+  mkdirSync(tmp, { recursive: true });
+  const big = join(tmp, "t.jsonl");
+  writeFileSync(big, `${"x".repeat(100)}\n${row(1, 2, 3)}\n`);
+  assert.ok(tail(big, row(1, 2, 3).length + 10).startsWith("{"), "tail starts at a whole line");
+  assert.ok(contextOf(tail(big, 4096)).tokens === 6, "tail of a short file is the file");
+  prune(tmp, Date.now() + 8 * 86_400_000);
+  assert.ok(!existsSync(big), "prune drops old state");
+  rmSync(tmp, { recursive: true, force: true });
   assert.ok(step(null, 150_000, false).compacted === false, "first run");
   assert.ok(
     step({ last: 160_000, marked: true }, 52_000, false).compacted === true,
@@ -203,11 +296,12 @@ if (process.argv.includes("--self-test")) {
 }
 
 const id = process.env.CLAUDE_CODE_SESSION_ID;
+const file = id ? transcript(id) : null;
+const recent = file ? tail(file) : "";
 let ctx = id ? advisor(id) : null;
-if (ctx === null) {
-  const file = id ? transcript(id) : null;
-  ctx = file ? { ...contextOf(readFileSync(file, "utf8")), source: "transcript" } : null;
-  if (ctx && ctx.tokens === undefined) ctx = null;
+if (ctx === null && file) {
+  ctx = { ...contextOf(recent), source: "transcript" };
+  if (ctx.tokens === undefined) ctx = null;
 }
 if (ctx === null) {
   console.log(
@@ -216,6 +310,7 @@ if (ctx === null) {
   process.exit(0);
 }
 const dir = join(dirname(fileURLToPath(import.meta.url)), ".state");
+prune(dir);
 const sf = join(dir, `${id}.json`);
 let prev = null;
 try {
@@ -223,7 +318,7 @@ try {
 } catch {
   /* first run of this session */
 }
-const s = step(prev, ctx.tokens, process.argv.includes("--mark"));
+const s = step(prev, ctx.tokens, process.argv.includes("--mark"), boundaryOf(recent));
 mkdirSync(dir, { recursive: true });
 writeFileSync(sf, JSON.stringify(s.state));
 const v = verdict(ctx.tokens);

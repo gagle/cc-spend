@@ -215,20 +215,29 @@ export interface InsightsArgs {
   readonly json: boolean;
   readonly rules: boolean;
   readonly snooze: { readonly id: string; readonly days: number } | null;
+  readonly account: string | null; // null = the active account
 }
 
-/** `insights [--week|--month] [--json] [--rules] [--snooze <rule> <N>d]` → args, or an error message. */
+/** `insights [--week|--month] [--json] [--rules] [--snooze <rule> <N>d] [--account <key>]` → args, or an
+ * error message. */
 export function parseInsightsArgs(argv: ReadonlyArray<string>): InsightsArgs | string {
-  let window: CoachWindow = "week";
+  let window: CoachWindow | null = null;
   let json = false;
   let rules = false;
   let snooze: InsightsArgs["snooze"] = null;
+  let account: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
-    if (arg === "--week") window = "week";
-    else if (arg === "--month") window = "month";
-    else if (arg === "--json") json = true;
-    else if (arg === "--rules") rules = true;
+    if (arg === "--week" || arg === "--month") {
+      const asked = arg === "--week" ? "week" : "month";
+      if (window !== null && window !== asked)
+        return "--week and --month are two windows: pick one";
+      window = asked;
+    } else if (arg === "--json") json = true;
+    else if (arg === "--account") {
+      account = argv[++i] ?? "";
+      if (account === "") return "--account needs an account key";
+    } else if (arg === "--rules") rules = true;
     else if (arg === "--snooze") {
       const id = argv[i + 1] ?? "";
       const days = /^(\d+)d$/.exec(argv[i + 2] ?? "")?.[1];
@@ -238,7 +247,7 @@ export function parseInsightsArgs(argv: ReadonlyArray<string>): InsightsArgs | s
       i += 2;
     } else return `Unknown insights argument: ${arg}`;
   }
-  return { window, json, rules, snooze };
+  return { window: window ?? "week", json, rules, snooze, account };
 }
 
 /** Stores a snooze in config.json; 0 days clears it. Returns the ISO time it ends (or null). */

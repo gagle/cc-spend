@@ -230,12 +230,21 @@ describe("advanceRecord and recordFeed", () => {
 describe("parseRecordArgs", () => {
   it("--all, --json, --days N; errors", async () => {
     const { parseRecordArgs } = await fresh();
-    expect(parseRecordArgs([])).toEqual({ all: false, month: false, json: false, days: null });
+    expect(parseRecordArgs([])).toEqual({
+      all: false,
+      month: false,
+      json: false,
+      days: null,
+      account: null,
+    });
+    expect(parseRecordArgs(["--account", "a_b"])).toMatchObject({ account: "a_b" });
+    expect(parseRecordArgs(["--account"])).toContain("--account needs");
     expect(parseRecordArgs(["--all", "--json", "--days", "14"])).toEqual({
       all: true,
       month: false,
       json: true,
       days: 14,
+      account: null,
     });
     expect(parseRecordArgs(["--month"])).toMatchObject({ month: true, all: false });
     expect(parseRecordArgs(["--month", "--all"])).toContain("two views");

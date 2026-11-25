@@ -282,6 +282,59 @@ describe("anthropic-usage.ts", () => {
       });
     });
 
+    it("per-model weekly windows from limits[] (Fable), after the seven_day_<key> ones", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              seven_day_opus: { utilization: 30, resets_at: null },
+              limits: [
+                { kind: "session", severity: "normal" },
+                {
+                  scope: { model: { display_name: "Fable" } },
+                  percent: 12,
+                  resets_at: 1_800_000_000,
+                  severity: "warning",
+                },
+                { scope: { model: { display_name: "Opus" } }, percent: 99, resets_at: null },
+                {
+                  scope: { model: { display_name: "Big Model 2" } },
+                  percent: 5,
+                  resets_at: "2026-10-10T15:00:00Z",
+                },
+                { scope: { model: { display_name: "!!" } }, percent: 5 },
+                { scope: { model: { display_name: "Nope" } }, percent: null },
+                { scope: null },
+                null,
+              ],
+            }),
+        }),
+      );
+      const { fetchUsage } = await freshModule();
+      const plain = { usedDollars: null, limitDollars: null };
+      expect((await fetchUsage("t"))?.extraWindows).toEqual([
+        { ...plain, key: "opus", pct: 30, resetsAt: null, severity: null },
+        {
+          ...plain,
+          key: "fable",
+          pct: 12,
+          resetsAt: 1_800_000_000,
+          severity: "warning",
+          model: true,
+        },
+        {
+          ...plain,
+          key: "big-model-2",
+          pct: 5,
+          resetsAt: Date.parse("2026-10-10T15:00:00Z") / 1000,
+          severity: null,
+          model: true,
+        },
+      ]);
+    });
+
     it("windows without utilization or with a bad date degrade per field", async () => {
       vi.stubGlobal(
         "fetch",

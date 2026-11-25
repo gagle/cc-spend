@@ -158,7 +158,7 @@ function limitsPart(state: StatuslineState): string {
   if (fiveHourPct !== null) parts.push(windowReading(fiveHourPct, "5h", detail?.fiveHour));
   if (sevenDayPct !== null) parts.push(windowReading(sevenDayPct, "7d", detail?.sevenDay));
   for (const window of detail?.extraWindows ?? []) {
-    if (SHOWN_EXTRA_WINDOWS.has(window.key)) {
+    if (window.model === true || SHOWN_EXTRA_WINDOWS.has(window.key)) {
       parts.push(windowReading(window.pct, `7d-${window.key}`, window));
     }
   }

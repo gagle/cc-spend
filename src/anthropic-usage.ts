@@ -131,15 +131,22 @@ interface RawWindow {
   readonly limit_dollars?: number | null;
 }
 
+/** One `limits[]` row: a severity per kind, or a per-model weekly window (seen 2026-11 for Fable): its label,
+ * % and reset (epoch s or ISO). */
+interface LimitRow {
+  readonly kind?: string;
+  readonly severity?: string | null;
+  readonly scope?: { readonly model?: { readonly display_name?: string } | null } | null;
+  readonly percent?: number | null;
+  readonly resets_at?: number | string | null;
+}
+
 /** Observed 2026-10-15 on a Pro account; the endpoint is undocumented, so every field is optional. */
 interface RawUsageResponse {
   readonly [key: string]: unknown;
   readonly five_hour?: RawWindow | null;
   readonly seven_day?: RawWindow | null;
-  readonly limits?: ReadonlyArray<{
-    readonly kind?: string;
-    readonly severity?: string | null;
-  }> | null;
+  readonly limits?: ReadonlyArray<LimitRow | null> | null;
   readonly seven_day_breakdown?: {
     readonly rows?: ReadonlyArray<{ readonly key?: string; readonly percent?: number }>;
   } | null;
@@ -233,17 +240,43 @@ function parseWindow(raw: unknown, severity: string | null = null): ApiWindow | 
 
 /** `limits[]` severity for one kind (`session` = 5h, `weekly_all` = 7d). */
 function severityOf(raw: RawUsageResponse, kind: string): string | null {
-  const severity = raw.limits?.find((limit) => limit.kind === kind)?.severity;
+  const severity = raw.limits?.find((limit) => limit?.kind === kind)?.severity;
   return typeof severity === "string" ? severity : null;
 }
 
-/** Every other `seven_day_<key>` window that carries a reading (opus, sonnet, cowork, …). */
+/**
+ * Every other `seven_day_<key>` window that carries a reading (opus, sonnet, cowork, …), then each per-model
+ * weekly window in `limits[]` (`scope.model.display_name`, e.g. Fable) whose key is not already there.
+ */
 function parseExtraWindows(raw: RawUsageResponse): Array<ApiExtraWindow> {
   const windows: Array<ApiExtraWindow> = [];
   for (const [name, value] of Object.entries(raw)) {
     if (!name.startsWith("seven_day_")) continue;
     const window = parseWindow(value);
     if (window !== null) windows.push({ key: name.slice("seven_day_".length), ...window });
+  }
+  const limits: ReadonlyArray<LimitRow | null> = Array.isArray(raw.limits) ? raw.limits : [];
+  for (const limit of limits) {
+    const label = limit?.scope?.model?.display_name;
+    if (typeof label !== "string" || typeof limit?.percent !== "number") continue;
+    const key = label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (key === "" || windows.some((window) => window.key === key)) continue;
+    const resetsAt =
+      typeof limit.resets_at === "number"
+        ? limit.resets_at
+        : (parseWindow({ utilization: 0, resets_at: limit.resets_at }) as ApiWindow).resetsAt;
+    windows.push({
+      key,
+      pct: limit.percent,
+      resetsAt,
+      usedDollars: null,
+      limitDollars: null,
+      severity: typeof limit.severity === "string" ? limit.severity : null,
+      model: true,
+    });
   }
   return windows;
 }

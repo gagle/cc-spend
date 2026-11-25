@@ -102,6 +102,21 @@ export async function installSpecSkill(
   return { installed: true, fromVersion, toVersion: shipped.version, backups };
 }
 
+/** For `doctor`: the installed skill's version (null = none or not ours, `foreign` tells which) and the
+ * version this package would install. */
+export function specSkillStatus(skillDir: string = SPEC_SKILL_DIR): {
+  readonly installed: string | null;
+  readonly foreign: boolean;
+  readonly shipped: string;
+} {
+  const content = readIfExists(path.join(skillDir, "SKILL.md"));
+  return {
+    installed: skillVersion(content),
+    foreign: content !== null && skillVersion(content) === null,
+    shipped: shippedSkill(readTemplates(), skillDir, binPath()).version,
+  };
+}
+
 export function formatSkillInstallMessage(result: SkillInstallResult): string {
   if (!result.installed) return "/spec skill not installed — declined.";
   if (result.fromVersion === null) {

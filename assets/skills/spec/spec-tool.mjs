@@ -22,22 +22,26 @@ const HELP = `spec-tool.mjs [--spec DIR] <command>
 
   new "goal words"                     create <SPEC_HOME>/<date>-<slug>/ (git init), print its absolute path.
                                        SPEC_HOME defaults to ~/.claude/specs
-  next ID_LETTER                       next free id: F D Q R V X A (context.md), T (tasks), P (decisions)
+  next ID_LETTER                       next free id: F D Q R V X A U (context.md), T (tasks), P (decisions)
   add SECTION "text" [--id X]          append «- <id> (<date>) text» to a context.md section (Facts, Decisions,
-                                       Risks and follow-ups, Open questions, Tried, Avoid…); the id letter comes from
-                                       the section
+                                       Risks and follow-ups, Open questions, Tried, Avoid, Assumptions, Request);
+                                       the id letter comes from the section. Other sections (Read first, Rules,
+                                       Repos and state) need --id
   state "text"                         rewrite main.md Current state: «Updated <date>. text»
   log "text"                           append «<date> text» to log.md
   status T40 DONE "evidence"           set a tasks.md row; DONE / SKIPPED / SUPERSEDED rows move to tasks-done.md
   task T55 "title" --model opus --needs T40 [--before T43] [--status TODO]
                                        add a row (file tasks/T55-<slug>.md; write that file yourself)
-  checkpoint T40 FILE                  append FILE as «## Checkpoint <k> (<date>)» to checkpoints/T40.md
+  checkpoint T40 FILE|-                append FILE (- = stdin) as «## Checkpoint <k> (<date>)» to checkpoints/T40.md
   commit "message"                     step 9: refuse if a non-TODO task file changed, then git add -A + commit
   resume                               the exact last line of every turn: main.md, next task, model, task file
+                                       (or the open tasks that wait, when none can run)
   verify T40                           after a checkpoint: can a fresh session resume from it? Exit 1 lists gaps
   --self-test
 
-DIR defaults to $SPEC_DIR, else the nearest folder upward from the cwd that holds main.md and tasks.md.`;
+DIR defaults to $SPEC_DIR, else the nearest folder upward from the cwd that holds main.md and tasks.md.
+A «|» in a title or evidence is written as «\\|» so the table keeps its columns.
+Commits in the spec folder run no git hooks and need no signing: the folder is local bookkeeping.`;
 
 const LETTER = {
   Facts: "F",
@@ -47,6 +51,7 @@ const LETTER = {
   Avoid: "V",
   Tried: "X",
   Assumptions: "A",
+  Request: "U",
 };
 const CLOSED = ["DONE", "SKIPPED", "SUPERSEDED"];
 const CHECKPOINT_FIELDS = [
@@ -75,7 +80,31 @@ const slugify = (s, max) =>
     .slice(0, max);
 const git = (cwd, ...args) => {
   const r = spawnSync("git", args, { cwd, encoding: "utf8" });
-  return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
+  return { ok: r.status === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
+};
+/** A table cell's text: a «|» would split the row. */
+const cell = (text) => String(text).replace(/\\?\|/g, "\\|");
+/** A tasks.md row's cells, trimmed, split on unescaped «|» only. */
+const cellsOf = (line) =>
+  line
+    .split(/(?<!\\)\|/)
+    .slice(1, -1)
+    .map((c) => c.trim());
+/** Commits in the spec folder: its own (empty) hooks dir instead of the user's global hooks, no signing
+ * prompt, and an identity when the machine has none. The folder is local bookkeeping, never pushed. */
+const specGit = (cwd, ...args) => {
+  const id = git(cwd, "config", "user.email").ok
+    ? []
+    : ["-c", "user.name=spec", "-c", "user.email=spec@localhost"];
+  return git(
+    cwd,
+    "-c",
+    `core.hooksPath=${path.join(cwd, ".git", "hooks")}`,
+    "-c",
+    "commit.gpgsign=false",
+    ...id,
+    ...args,
+  );
 };
 
 export function specHome() {
@@ -92,6 +121,8 @@ export function newSpec(home, words) {
   if (!git(dir, "init", "-q").ok) throw new SpecError(`git init failed in ${dir}`);
   return dir;
 }
+
+export { cellsOf };
 
 export function findSpec(arg) {
   if (arg) return path.resolve(arg);
@@ -128,13 +159,18 @@ export function nextId(spec, letter) {
 }
 
 export function add(spec, section, text, id) {
+  if (!id && !LETTER[section]) {
+    throw new SpecError(
+      `«${section}» has no id letter: pass --id (e.g. --id D3) or use a section with ids`,
+    );
+  }
   const file = path.join(spec, "context.md");
   const c = read(file);
   const m = new RegExp(`^## ${escapeRe(section)}\\b.*$`, "m").exec(c);
   if (!m) throw new SpecError(`context.md has no section «## ${section}»`);
   let end = c.indexOf("\n## ", m.index + m[0].length);
   if (end < 0) end = c.length;
-  const entry = id ?? nextId(spec, LETTER[section] ?? "F");
+  const entry = id ?? nextId(spec, LETTER[section]);
   writeFileSync(
     file,
     `${c.slice(0, end).replace(/\n+$/, "")}\n- ${entry} (${today()}) ${text}\n${c.slice(end)}`,
@@ -167,10 +203,10 @@ export function status(spec, tid, st, evidence) {
   const lines = rows(tasksFile);
   const i = lines.findIndex((l) => l.startsWith(`| ${tid} |`));
   if (i < 0) throw new SpecError(`${tid} not in tasks.md`);
-  const cells = lines[i].split("|"); // ['', Id, Task, Model, Needs, Status, Evidence, File, '']
-  cells[5] = ` ${st} `;
-  if (evidence) cells[6] = ` ${evidence} `;
-  const row = cells.join("|");
+  const cells = cellsOf(lines[i]); // [Id, Task, Model, Needs, Status, Evidence, File]
+  cells[4] = cell(st);
+  if (evidence) cells[5] = cell(evidence);
+  const row = `| ${cells.join(" | ")} |`;
   if (CLOSED.includes(st.split(/\s+/)[0])) {
     lines.splice(i, 1);
     if (!existsSync(doneFile)) {
@@ -186,7 +222,7 @@ export function status(spec, tid, st, evidence) {
 
 export function task(spec, tid, title, model, needs, before, st = "TODO") {
   const file = `tasks/${tid}-${slugify(title, 40)}.md`;
-  const row = `| ${tid} | ${title} | ${model} | ${needs || "-"} | ${st} | | ${file} |`;
+  const row = `| ${tid} | ${cell(title)} | ${cell(model)} | ${cell(needs || "-")} | ${cell(st)} | | ${file} |`;
   const lines = rows(path.join(spec, "tasks.md"));
   let at = before ? lines.findIndex((l) => l.startsWith(`| ${before} |`)) : -1;
   if (at < 0) at = lines.findLastIndex((l) => l.startsWith("|")) + 1;
@@ -213,14 +249,18 @@ export function commit(spec, message) {
   const porcelain =
     spawnSync("git", ["status", "--porcelain"], { cwd: spec, encoding: "utf8" }).stdout ?? "";
   const todo = new Set(
-    [...read(path.join(spec, "tasks.md")).matchAll(/^\| (T\d+) \|(?:[^|]*\|){3} TODO \|/gm)].map(
-      (m) => m[1],
-    ),
+    rows(path.join(spec, "tasks.md"))
+      .filter((l) => /^\| T\d+ \|/.test(l))
+      .map(cellsOf)
+      .filter((c) => c[4] === "TODO")
+      .map((c) => c[0]),
   );
+  // Modified, deleted, renamed or retyped tracked task files (new ones, «??» / «A», are fine).
   const bad = porcelain
     .split("\n")
-    .filter((l) => l.slice(0, 2).trim() === "M" && l.slice(3).startsWith("tasks/"))
-    .map((l) => l.slice(3))
+    .filter((l) => /[MDRT]/.test(l.slice(0, 2)))
+    .map((l) => l.slice(3).split(" -> ")[0])
+    .filter((f) => f.startsWith("tasks/"))
     .filter((f) => ![...todo].some((t) => f.startsWith(`tasks/${t}-`)));
   if (bad.length > 0) {
     throw new SpecError(
@@ -231,9 +271,8 @@ export function commit(spec, message) {
     ["add", "-A"],
     ["commit", "-qm", message],
   ]) {
-    if (spawnSync("git", args, { cwd: spec, stdio: "inherit" }).status !== 0) {
-      throw new SpecError(`git ${args[0]} failed`);
-    }
+    const r = specGit(spec, ...args);
+    if (!r.ok) throw new SpecError(`git ${args[0]} failed: ${r.err || r.out}`);
   }
   return git(spec, "log", "--oneline", "-1").out;
 }
@@ -244,18 +283,18 @@ export function resume(spec) {
   const dir = path.resolve(spec);
   const open = rows(path.join(dir, "tasks.md"))
     .filter((l) => /^\| T\d+ \|/.test(l))
-    .map((l) =>
-      l
-        .split("|")
-        .slice(1, -1)
-        .map((c) => c.trim()),
-    );
+    .map(cellsOf);
   const openIds = new Set(open.map((r) => r[0]));
   const ready = (r) => (r[3].match(/T\d+/g) ?? []).every((n) => !openIds.has(n));
   const pick =
     open.find((r) => r[4].startsWith("DOING")) ??
     open.find((r) => ["TODO", "GATE"].includes(r[4].split(/\s+/)[0]) && ready(r));
   const main = path.join(dir, "main.md");
+  if (!pick && open.length > 0) {
+    // Open work, none can run (BLOCKED, or Needs that wait on it): the user must unblock one.
+    const waits = open.map((r) => `${r[0]} ${r[4]}`).join("; ");
+    return `Follow ${main}: no task can run (waits on the user: ${waits})`;
+  }
   if (!pick) return `Spec done: no open task. Spec: ${main}`;
   const [tid, , model, , st, , file] = pick;
   const cp = path.join(dir, "checkpoints", `${tid}.md`);
@@ -321,10 +360,15 @@ export function verify(spec, tid) {
   const ctx = existsSync(ctxFile) ? read(ctxFile) : "";
   const repos = new Set();
   // Absolute paths: POSIX `/x…` and Windows `C:\x…` / `C:/x…`.
-  for (const m of `${ctx}${newest}`.matchAll(
-    /(?:^|[\s`(])((?:[A-Za-z]:)?[\\/][A-Za-z][^\s`'")|,]*)/gm,
-  )) {
-    const p = m[1].replace(/[.:;]+$/, "");
+  // Two segments at least, so a slash command (`/clear`) is not a path. Each path once: one git call each.
+  const paths = new Set(
+    [
+      ...`${ctx}\n${newest}`.matchAll(
+        /(?:^|[\s`(])((?:[A-Za-z]:)?[\\/][A-Za-z][^\s`'")|,\\/]*[\\/][^\s`'")|,]+)/gm,
+      ),
+    ].map((m) => m[1].replace(/[.:;]+$/, "")),
+  );
+  for (const p of paths) {
     const top = git(isDir(p) ? p : path.dirname(p), "rev-parse", "--show-toplevel");
     if (top.ok && path.resolve(top.out) !== dir) repos.add(path.resolve(top.out));
     const line = newest.split("\n").find((l) => l.includes(p)) ?? "";
@@ -333,7 +377,11 @@ export function verify(spec, tid) {
     }
   }
   const repoList = [...repos].sort();
-  for (const sha of [...new Set(newest.match(/\b[0-9a-f]{7,40}\b/g) ?? [])].sort()) {
+  // A SHA has a digit and a letter, and is not a piece of a path, id or number (1000000, a UUID part).
+  const shas = (newest.match(/(?<![\w/\\.-])[0-9a-f]{7,40}(?![\w/\\.-])/g) ?? []).filter(
+    (x) => /\d/.test(x) && /[a-f]/.test(x),
+  );
+  for (const sha of [...new Set(shas)].sort()) {
     if (!repoList.some((r) => git(r, "cat-file", "-e", `${sha}^{commit}`).ok)) {
       gaps.push(
         `SHA ${sha} not found in ${repoList.length ? repoList.join(", ") : "any repo (no repo path in context.md)"}`,
@@ -443,6 +491,57 @@ function selfTest() {
 
     w(path.join("tasks", "T02-b.md"), "# T02 edited\n");
     assert.throws(() => commit(s, "bad"), /frozen task files changed/);
+    git(s, "checkout", "--", "tasks/T02-b.md");
+    rmSync(path.join(s, "tasks", "T02-b.md"));
+    assert.throws(() => commit(s, "bad"), /fix forward\): tasks\/T02-b\.md/, "deleted");
+    git(s, "checkout", "--", "tasks/T02-b.md");
+
+    // A user's hooks never run in the spec folder (a failing one would block the commit).
+    const hooks = path.join(root, "hooks");
+    mkdirSync(hooks);
+    writeFileSync(path.join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    g(s, "config", "core.hooksPath", hooks);
+    g(s, "config", "user.email", "t@t");
+    g(s, "config", "user.name", "t");
+    log(s, "hooks off");
+    assert.ok(commit(s, "with hooks").includes("with hooks"), "commit skips the user's hooks");
+
+    w("context.md", `${r("context.md")}\n## Request\nverbatim ask\n`);
+    assert.equal(add(s, "Request", "later ask"), "U1", "Request takes U ids");
+    assert.throws(() => add(s, "Read first", "x"), /no id letter/);
+    w("context.md", `${r("context.md")}\n## Read first\n`);
+    assert.equal(add(s, "Read first", "D4 V1", "D4"), "D4", "--id for a section without ids");
+
+    task(s, "T04", "a|b", "opus", "-", undefined, "TODO");
+    status(s, "T04", "BLOCKED needs a|key", "x|y");
+    const t04 = r("tasks.md")
+      .split("\n")
+      .find((l) => l.startsWith("| T04 |"));
+    assert.deepEqual(cellsOf(t04).slice(1, 6), [
+      "a\\|b",
+      "opus",
+      "-",
+      "BLOCKED needs a\\|key",
+      "x\\|y",
+    ]);
+    task(s, "T05", "after", "opus", "T04", undefined, "TODO");
+    assert.ok(resume(s).includes("no task can run (waits on the user: T04 BLOCKED"), resume(s));
+
+    const cp2 = `Steps done: 1 (1000000 tokens)\nIn progress: 2\nSteps left: 3\nNext command: /clear\nFiles: ${path.join(repo, "f.txt")} in /tmp/x-71844435-ed67-9c64bf0f9f03/y\nWIP SHAs: ${sha}\n`;
+    status(s, "T04", "DOING", "checkpoint 1: 1");
+    checkpoint(s, "T04", cp2);
+    mkdirSync(path.join(s, "tasks"), { recursive: true });
+    w(path.join("tasks", "T04-a-b.md"), "# T04\n");
+    state(s, "Paused at T04 step 2, checkpoint checkpoints/T04.md § 1");
+    writeFileSync(path.join(repo, "f.txt"), "x");
+    log(s, "cp");
+    commit(s, "T04 checkpoint 1");
+    const gaps = verify(s, "T04");
+    assert.ok(!gaps.some((x) => x.startsWith("SHA") || x.endsWith(": /clear")), gaps.join("; "));
+    assert.ok(
+      gaps.some((x) => x.includes("/tmp/x-71844435")),
+      "a real missing path is still a gap",
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -494,7 +593,9 @@ function main(argv) {
       return console.log(task(s, a, b, o.model, o.needs, o.before, o.status));
     case "checkpoint":
       need(a, b);
-      return console.log(`checkpoint ${checkpoint(s, a, read(b))}`);
+      return console.log(
+        `checkpoint ${checkpoint(s, a, b === "-" ? readFileSync(0, "utf8") : read(b))}`,
+      );
     case "commit":
       need(a);
       return console.log(commit(s, a));

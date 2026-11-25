@@ -32,6 +32,10 @@ Both scripts are Node stdlib only (cc-spend already requires Node, Python is not
 Only the three files are written. Other files in the folder (an older `spec-tool.py`, `.state/`) are left alone, so
 specs created by an earlier copy of the skill keep working.
 
+`cc-spend statusline` calls `installSpecSkill` with a confirm that answers no: a managed skill updates
+silently, a missing or foreign one stays as it is. `doctor` compares the installed marker with the shipped
+version (`specSkillStatus`, `checkSpecSkill` in `src/doctor.ts`).
+
 `cc-spend uninstall` calls `uninstallSpecSkill`: when `SKILL.md` carries the marker, it removes each of the three
 files that still carries it, plus `.state/`, then the folder if it is empty. Spec folders are user data and stay.
 
@@ -41,7 +45,22 @@ files that still carries it, plus `.state/`, then the folder if it is empty. Spe
 runs `git init` and prints the absolute path. `SPEC_HOME` defaults to `~/.claude/specs` (`os.homedir()`, the same
 on every OS). The model never builds the path by hand. Why this location: `adrs/2026-11-25-spec-skill.md`.
 
-`context-check.mjs` keeps per-session state in `.state/<session>.json` inside its own folder.
+`context-check.mjs` keeps per-session state in `.state/<session>.json` inside its own folder (last tokens,
+the checkpoint mark, the newest `compact_boundary` id); files idle for 7 days are removed. It reads only the
+last 4 MB of the transcript. A compaction is a new `compact_boundary` system row since the last run; without
+one (no transcript), a 30k token drop counts instead.
+
+`spec-tool.mjs` behaviour the protocol relies on:
+
+- `resume` with open tasks but none runnable (all `BLOCKED`, or `Needs` waiting on one) prints
+  `no task can run (waits on the user: …)`, never `Spec done`.
+- `commit` refuses a modified, deleted or renamed non-`TODO` task file; commits run with the spec folder's own
+  (empty) hooks dir, no signing, and a fallback identity, so the user's global git hooks never fire there.
+- `verify` counts a path only with two segments (`/clear` is not one) and a SHA only as a free-standing hex
+  word with a digit and a letter (not `1000000`, not a piece of a path or UUID).
+- `add` gives `U` ids in `Request`; sections without an id letter need `--id`.
+- A `|` in a title or evidence is escaped as `\|`; rows split on unescaped `|` only.
+- `checkpoint T<nn> -` reads the body from stdin.
 
 ## Tests
 

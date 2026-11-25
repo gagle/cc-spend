@@ -110,7 +110,7 @@ owner = account whose sessions-map.json has the session id, else "unattributed";
 
 ## `report` (`src/report.ts`)
 
-`cc-spend report [today|week|month|30d|YYYY-MM] [--by model|project|component|subagent|session|day] [--json] [--account <key|unattributed>]`
+`cc-spend report [today|yesterday|week|month|<N>d|YYYY-MM|YYYY-MM-DD|YYYY-MM-DD..YYYY-MM-DD] [--by model|project|component|subagent|session|day] [--json] [--account <key|unattributed>]`
 
 `cc-spend report --session <id or prefix> [--json]`
 

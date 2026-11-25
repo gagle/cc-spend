@@ -9,24 +9,28 @@ const USAGE = `cc-spend <operation> [flags]
 Operations:
   init              First-run setup: install the statusline and the /spec skill, pick work days and the
                     monthly cap
-  statusline        Install/update the live usage statusline in ~/.claude/statusline.mjs
+  statusline        Install/update the live usage statusline in ~/.claude/statusline.mjs (and update an
+                    installed /spec skill)
   calendar          Open the live terminal calendar: stats, laboral days, day-$ edit (Team/Enterprise)
   settings          Arrange the statusline: which parts show, in what order, on how many lines
   uninstall         Remove the managed statusline (restore your previous settings.json statusLine) and
                     the /spec skill
-  doctor            Check Node, Claude Code, the statusline, hooks and every account's files
+  doctor            Check Node, Claude Code, the statusline, hooks, the /spec skill and every account's
+                    files. --json
   report [period]   Where the $ went: total and trend, $ per day, what it paid for, a bar per row.
-                    period: today | week | month | 30d | YYYY-MM (default week).
+                    period: today | yesterday | week | month | <N>d | YYYY-MM | YYYY-MM-DD |
+                    YYYY-MM-DD..YYYY-MM-DD (default week).
                     --by model|project|component|subagent|session|day, --json,
                     --account <key|unattributed>, --session <id> (one session's $ over time)
   insights          What to change to spend less, with $, why and the exact fix. --week (default) |
-                    --month, --json, --rules (every rule explained), --snooze <rule> <N>d (0d clears)
+                    --month, --json, --rules (every rule explained), --snooze <rule> <N>d (0d clears),
+                    --account <key>
   live              Real-time meters of every active session: $ by component, model and subagent, cache,
-                    context, limits or budget. --once prints one frame, --json the advisor's data
-                    (--session <id> for one session)
+                    context, limits or budget. --once prints one frame, --json the advisor's data,
+                    --session <id> only that session
   record            How you're doing: each habit against its target, last week and your start, and
                     what to fix next. Weeks start and end by themselves. --all (every week),
-                    --month (month by month), --days <N> (next length), --json
+                    --month (month by month), --days <N> (next length), --json, --account <key>
 
 Flags:
   -h, --help        Print this help and exit
@@ -153,7 +157,34 @@ async function runStatuslineOperation(): Promise<number> {
   await assertPersistentInstall();
   const { installStatusline } = await import("./statusline-install.js");
   console.log(formatStatuslineInstallMessage(await installStatusline()));
+  // A managed /spec skill updates with no prompt; a missing or foreign one stays as it is (init offers it).
+  const { formatSkillInstallMessage, installSpecSkill } = await import("./skill-install.js");
+  const skill = await installSpecSkill(() => Promise.resolve(false));
+  if (skill.installed) console.log(formatSkillInstallMessage(skill));
   return 0;
+}
+
+/** `--account <key>` when given (checked), else the active account's key. */
+async function accountFor(key: string | null, allowUnattributed: boolean): Promise<string> {
+  if (key !== null) return knownAccount(key, allowUnattributed);
+  const { accountKey, resolveActiveAccount } = await import("./account.js");
+  return accountKey(await resolveActiveAccount());
+}
+
+/** `--account <key>` must name an account cc-spend has files for (or `unattributed` where allowed). */
+async function knownAccount(key: string, allowUnattributed: boolean): Promise<string> {
+  if (allowUnattributed && key === "unattributed") return key;
+  const [{ existsSync, readdirSync }, path, { ACCOUNTS_DIR }] = await Promise.all([
+    import("node:fs"),
+    import("node:path"),
+    import("./config.js"),
+  ]);
+  if (existsSync(path.join(ACCOUNTS_DIR, key))) return key;
+  const known = existsSync(ACCOUNTS_DIR) ? readdirSync(ACCOUNTS_DIR) : [];
+  if (allowUnattributed) known.push("unattributed");
+  throw new Error(
+    `Unknown account: ${key}\nKnown: ${known.length > 0 ? known.join(", ") : "none yet"}`,
+  );
 }
 
 async function runUninstallOperation(): Promise<number> {
@@ -228,16 +259,16 @@ async function runReportOperation(argv: ReadonlyArray<string>): Promise<number> 
   }
   const now = new Date();
   const range = report.resolveRange(args.period, now);
-  if (range === null) throw new Error(`Unknown period: ${args.period}\nUse --help for help.`);
-  const [{ accountKey, resolveActiveAccount }, { catchUp }, { writeFeed }, config, limits] =
-    await Promise.all([
-      import("./account.js"),
-      import("./transcript-index.js"),
-      import("./refresh.js"),
-      import("./config.js"),
-      import("./limits-history.js"),
-    ]);
-  const key = args.account ?? accountKey(await resolveActiveAccount());
+  if (range === null) {
+    throw new Error(`Unknown period: ${args.period}\nPeriods: ${report.PERIOD_FORMS}`);
+  }
+  const [{ catchUp }, { writeFeed }, config, limits] = await Promise.all([
+    import("./transcript-index.js"),
+    import("./refresh.js"),
+    import("./config.js"),
+    import("./limits-history.js"),
+  ]);
+  const key = await accountFor(args.account, true);
   if (process.stderr.isTTY) process.stderr.write("Reading new transcript lines…\r");
   if (!catchUp({ now })) console.error("Another index pass is running; numbers may lag.");
   if (key !== "unattributed") await writeFeed(key, now);
@@ -254,18 +285,19 @@ async function runInsightsOperation(argv: ReadonlyArray<string>): Promise<number
   const args = insights.parseInsightsArgs(argv);
   if (typeof args === "string") throw new Error(`${args}\nUse --help for help.`);
   const now = new Date();
-  const [{ accountKey, resolveActiveAccount }, { catchUp }, { writeFeed }, config, { buildFeed }] =
-    await Promise.all([
-      import("./account.js"),
-      import("./transcript-index.js"),
-      import("./refresh.js"),
-      import("./config.js"),
-      import("./feed.js"),
-    ]);
-  const key = accountKey(await resolveActiveAccount());
+  const [{ catchUp }, { writeFeed }, config, { buildFeed }] = await Promise.all([
+    import("./transcript-index.js"),
+    import("./refresh.js"),
+    import("./config.js"),
+    import("./feed.js"),
+  ]);
+  const key = await accountFor(args.account, false);
   if (args.snooze) {
     const until = insights.snoozeRule(key, args.snooze.id, args.snooze.days, now);
-    console.log(until ? `${args.snooze.id} snoozed until ${until}` : `${args.snooze.id} unsnoozed`);
+    // stderr under --json, so stdout stays one JSON document
+    (args.json ? console.error : console.log)(
+      until ? `${args.snooze.id} snoozed until ${until}` : `${args.snooze.id} unsnoozed`,
+    );
   }
   if (!catchUp({ now })) console.error("Another index pass is running; numbers may lag.");
   await writeFeed(key, now);
@@ -318,14 +350,12 @@ async function runRecordOperation(argv: ReadonlyArray<string>): Promise<number> 
   const args = store.parseRecordArgs(argv);
   if (typeof args === "string") throw new Error(`${args}\nUse --help for help.`);
   const now = new Date();
-  const [{ accountKey, resolveActiveAccount }, { catchUp }, { writeFeed }, record] =
-    await Promise.all([
-      import("./account.js"),
-      import("./transcript-index.js"),
-      import("./refresh.js"),
-      import("./record.js"),
-    ]);
-  const key = accountKey(await resolveActiveAccount());
+  const [{ catchUp }, { writeFeed }, record] = await Promise.all([
+    import("./transcript-index.js"),
+    import("./refresh.js"),
+    import("./record.js"),
+  ]);
+  const key = await accountFor(args.account, false);
   if (!catchUp({ now })) console.error("Another index pass is running; numbers may lag.");
   const advanced = store.advanceRecord(key, now);
   const file = args.days === null ? advanced : { ...advanced, days: args.days };
@@ -346,7 +376,12 @@ async function runRecordOperation(argv: ReadonlyArray<string>): Promise<number> 
     if (args.json) console.log(JSON.stringify(record.recordJson(view), null, 2));
     else console.log(args.all ? record.formatAll(view, color) : record.formatRecord(view, color));
   }
-  if (args.days !== null) console.log(`\nThe next record lasts ${String(args.days)} days.`);
+  if (args.days !== null) {
+    // stderr under --json, so stdout stays one JSON document
+    (args.json ? console.error : console.log)(
+      `${args.json ? "" : "\n"}The next record lasts ${String(args.days)} days.`,
+    );
+  }
   return 0;
 }
 
@@ -419,7 +454,9 @@ async function dispatch(argv: ReadonlyArray<string>): Promise<number> {
     if (typeof args === "string") throw new Error(`${args}\nUse --help for help.`);
     return live.runLive(args);
   }
-  if (rest[0] !== undefined) {
+  // `doctor --json` is the one flag the plain operations take.
+  const json = operationArg === "doctor" && rest.length === 1 && rest[0] === "--json";
+  if (rest[0] !== undefined && !json) {
     throw new Error(`Unknown argument: ${rest[0]}\nUse --help for help.`);
   }
 
@@ -438,8 +475,8 @@ async function dispatch(argv: ReadonlyArray<string>): Promise<number> {
       return runUninstallOperation();
     case "doctor": {
       const { doctorReport } = await import("./doctor.js");
-      const { text, code } = await doctorReport();
-      console.log(text);
+      const { text, code, checks } = await doctorReport();
+      console.log(json ? JSON.stringify({ ok: code === 0, checks }, null, 2) : text);
       return code;
     }
   }

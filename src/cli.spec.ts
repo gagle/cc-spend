@@ -259,10 +259,22 @@ describe("statusline / uninstall", () => {
     );
   });
 
-  it("statusline installs and reports", async () => {
+  it("statusline installs and reports, and updates a managed /spec skill without a prompt", async () => {
     const { runCli } = await fresh();
     expect(await runCli(["statusline"])).toBe(0);
     expect(logs).toContain("Installed (vabcd1234).");
+    expect(logs).toContain("Installed the /spec skill (vabcd1234).");
+    const confirm = installSpecSkillMock.mock.calls[0]?.[0] as () => Promise<boolean>;
+    expect(await confirm()).toBe(false); // a missing or foreign skill is never installed here
+    installSpecSkillMock.mockResolvedValueOnce({
+      installed: false,
+      fromVersion: null,
+      toVersion: null,
+      backups: [],
+    });
+    logs.length = 0;
+    expect(await runCli(["statusline"])).toBe(0);
+    expect(logs).toEqual(["Installed (vabcd1234)."]);
   });
 
   it("init and statusline refuse a copy in the npx/dlx cache", async () => {
@@ -299,7 +311,10 @@ describe("statusline / uninstall", () => {
       "Removed the managed statusline. Restored statusLine from /x.bak.",
       "Removed the managed statusline. Removed statusLine from settings.json.",
       "Nothing to remove — the managed statusline is not installed.",
-      `Removed the /spec skill from ${path.join(fakeHome, ".claude", "skills", "spec")}.`,
+      // SPEC_SKILL_DIR is fixed when the module first loads (an earlier test's HOME): match its shape.
+      expect.stringMatching(
+        /^Removed the \/spec skill from .+[\\/]\.claude[\\/]skills[\\/]spec\.$/,
+      ),
     ]);
   });
 });
@@ -315,11 +330,15 @@ describe("settings", () => {
 
 describe("doctor", () => {
   it("prints the report and returns its exit code", async () => {
-    doctorReportMock.mockResolvedValue({ text: "✖ node: 22", code: 1 });
+    const checks = [{ status: "fail", name: "node", detail: "22" }];
+    doctorReportMock.mockResolvedValue({ text: "✖ node: 22", code: 1, checks });
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const { runCli } = await fresh();
     expect(await runCli(["doctor"])).toBe(1);
     expect(log).toHaveBeenCalledWith("✖ node: 22");
+    expect(await runCli(["doctor", "--json"])).toBe(1);
+    expect(log).toHaveBeenLastCalledWith(JSON.stringify({ ok: false, checks }, null, 2));
+    await expect(runCli(["doctor", "--json", "x"])).rejects.toThrow("Unknown argument: --json");
   });
 });
 
@@ -409,7 +428,9 @@ describe("report", () => {
       else Reflect.deleteProperty(process.stderr, "isTTY");
     }
     await expect(runCli(["report", "--by", "x"])).rejects.toThrow("--by needs one of");
-    await expect(runCli(["report", "2026-13"])).rejects.toThrow("Unknown period: 2026-13");
+    await expect(runCli(["report", "2026-13"])).rejects.toThrow(
+      "Unknown period: 2026-13\nPeriods: today | yesterday",
+    );
   });
 });
 
@@ -426,7 +447,8 @@ describe("insights", () => {
     expect(log).toHaveBeenLastCalledWith("Nothing to change this week: every habit is on target.");
     expect(writeFeedMock).toHaveBeenCalledWith("dev_example_com");
     expect(await runCli(["insights", "--snooze", "R1", "7d", "--json"])).toBe(0);
-    expect(log).toHaveBeenCalledWith("R1 snoozed until 2026-10-14T00:00:00.000Z");
+    // stdout stays one JSON document: the note goes to stderr
+    expect(errors).toHaveBeenCalledWith("R1 snoozed until 2026-10-14T00:00:00.000Z");
     expect(log).toHaveBeenLastCalledWith("[]");
     catchUpMock.mockReturnValueOnce(false);
     expect(await runCli(["insights", "--snooze", "R1", "0d"])).toBe(0);
@@ -618,5 +640,30 @@ describe("init", () => {
     const { runCli } = await fresh();
     await runCli(["init"]);
     expect(logs.at(-1)).toContain("No spend cap on this plan (subscription)");
+  });
+});
+
+describe("--account", () => {
+  it("must name an account with files; unattributed only for report", async () => {
+    catchUpMock.mockReturnValue(true);
+    writeFeedMock.mockResolvedValue(undefined);
+    insightsAdviceMock.mockReturnValue([]);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { emptyRecords } = await import("./record.js");
+    advanceRecordMock.mockReturnValue(emptyRecords());
+    const { runCli } = await fresh();
+    await expect(runCli(["report", "--account", "nope"])).rejects.toThrow(
+      "Unknown account: nope\nKnown: unattributed",
+    );
+    await expect(runCli(["insights", "--account", "nope"])).rejects.toThrow("Known: none yet");
+    await expect(runCli(["record", "--account", "unattributed"])).rejects.toThrow(
+      "Unknown account: unattributed",
+    );
+    mkdirSync(path.dirname(configFile()), { recursive: true });
+    await expect(runCli(["insights", "--account", "nope"])).rejects.toThrow(`Known: ${KEY}`);
+    expect(await runCli(["insights", "--account", KEY])).toBe(0);
+    expect(await runCli(["record", "--account", KEY, "--days", "14", "--json"])).toBe(0);
+    expect(errors).toHaveBeenCalledWith("The next record lasts 14 days.");
   });
 });

@@ -61,7 +61,7 @@ README when `src/rules.ts` changes.
 
 ## Surfaces
 
-- `cc-spend insights [--week|--month] [--json] [--rules] [--snooze <rule> <N>d]`:
+- `cc-spend insights [--week|--month] [--json] [--rules] [--snooze <rule> <N>d] [--account <key>]`:
   catches the index up, rewrites `feed.json`, prints "YOU COULD SAVE" (the $ of
   the open findings), then each finding (a blank line between them): its title,
   a bar scaled to the largest $, the $ (and the share of the 7d limit on

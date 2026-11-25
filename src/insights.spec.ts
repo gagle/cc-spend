@@ -50,14 +50,19 @@ describe("parseInsightsArgs", () => {
       json: false,
       rules: false,
       snooze: null,
+      account: null,
     });
     expect(parseInsightsArgs(["--month", "--json", "--rules", "--snooze", "R1", "7d"])).toEqual({
       window: "month",
       json: true,
       rules: true,
       snooze: { id: "R1", days: 7 },
+      account: null,
     });
-    expect(parseInsightsArgs(["--month", "--week"])).toMatchObject({ window: "week" });
+    expect(parseInsightsArgs(["--month", "--week"])).toContain("pick one");
+    expect(parseInsightsArgs(["--week", "--week"])).toMatchObject({ window: "week" });
+    expect(parseInsightsArgs(["--account", "a_b"])).toMatchObject({ account: "a_b" });
+    expect(parseInsightsArgs(["--account"])).toContain("--account needs");
     expect(parseInsightsArgs(["--snooze", "R1"])).toContain("--snooze needs");
     expect(parseInsightsArgs(["--snooze"])).toContain("--snooze needs");
     expect(parseInsightsArgs(["--snooze", "x", "7d"])).toContain("--snooze needs");

@@ -27,7 +27,8 @@ Also installs both managed hooks and a `subagentStatusLine` (agent-panel rows:
 `Explore · find endpoints · 🤖 Sonnet 5.5 high · 41k (4%)`, a premium model
 drawn orange; a user's own `subagentStatusLine` is kept). Every
 `settings.json` write goes through a temp file and a rename. Idempotent; a
-foreign script is backed up first.
+foreign script is backed up first. A managed `/spec` skill is brought up to date
+with no prompt (a missing or foreign one is left as it is; `init` offers it).
 
 ## `cc-spend uninstall`
 
@@ -80,26 +81,31 @@ One line per check (`src/doctor.ts`), `✔` ok, `⚠` warn, `✖` fail; exit 1 w
 any check fails. Checks: Node ≥ 24, package version, `claude --version` (a
 warn when missing), the shim's version vs the shipped one, `settings.json`
 `statusLine` (a warn for the old 1 s `refreshInterval`), both managed hooks,
-the subagent line, then per account each file's `schemaVersion` (garbled or
+the subagent line, the `/spec` skill (ok when missing or the user's own; a warn when
+the installed version differs from the shipped one), then per account each file's `schemaVersion` (garbled or
 newer files fail), a dead `refresh.lock`, the age of the last usage reading
 and `feed.json`, and the plan (tier, subscription status, trial end; a warn
 when the subscription is not active) with the Claude Code version of the
 newest session, and the prompt counts (a warn when a day of the last 7 with
 10 or more main-session turns has 0 prompts: the transcript format changed and
 `record` undercounts). Last: the transcript index's last pass and the bytes it left
-behind (a warn when behind or never run).
+behind (a warn when behind or never run). `--json` prints `{ ok, checks: [{ status, name, detail }] }`.
 
 ## `cc-spend report`
 
 Where the $ went, visual by default: total and trend, $ per day, what it paid
 for (new work, history re-reads, cache rebuilds) and a bar per row of `--by`;
 `--session <id>` for one session's $ over time; see `docs/transcript-index.md`.
+Periods (`PERIOD_FORMS`, `resolveRange` in `src/report.ts`): `today`, `yesterday`, `week`
+(default), `month`, `<N>d` (1-366 rolling local days), `YYYY-MM`, `YYYY-MM-DD`, and
+`YYYY-MM-DD..YYYY-MM-DD` (both ends included). A bad one exits 1 and lists them.
 
 ## `cc-spend live`
 
 Full-screen view of every session active in the last 30 minutes, redrawn
 each second: the advisor (scorecard against a lean session, what to do now
-and why) or, with Tab, where the $ went bar by bar. `--once` prints one frame, `--json` the advisor's data per session (`--session <id>` for one).
+and why) or, with Tab, where the $ went bar by bar. `--once` prints one frame, `--json` the advisor's data per session; `--session <id>` shows only
+that session (no active session with that id prefix → exit 1).
 Read-only. See `docs/live.md`.
 
 ## `cc-spend record`
@@ -108,14 +114,19 @@ How you're doing: each habit against its target, last week and your start (the
 7 days before record #1), with a trend, what to fix next and the week's focus.
 Records (7 days by default) start and end by themselves in the background
 refresher; this command only shows them. `--all` lists every
-record, `--month` shows the habits month by month, `--days N` sets the next one's length, `--json` prints the data. Running
+record, `--month` shows the habits month by month, `--days N` sets the next one's length, `--json` prints the data (notes go to stderr, so stdout
+stays one JSON document). Running
 it clears the statusline's `» record #N done …` note. See `docs/record.md`.
 
 ## `cc-spend insights`
 
 What you could save per week, then each finding with a bar, its $, its trend
 against last week (or your start), the fix, the evidence and why; `--rules`
-explains every rule; see `docs/coach.md`.
+explains every rule; `--week` and `--month` together are an error; under `--json` the
+`--snooze` note goes to stderr; see `docs/coach.md`.
+
+`--account <key>` (`report`, `insights`, `record`) must name a folder in `accounts/`
+(`report` also takes `unattributed`); an unknown key exits 1 and lists the known ones.
 
 ## Hidden modes
 
@@ -149,7 +160,8 @@ Claude Code cuts a line that does not fit with `…`; more lines is the fix.
 8. Pro/Max: `⏱ 5h/7d` (hook, else the newer of cache and API; a stale API
    reading only when there is no hook snapshot; placeholder `—/5h —/7d`).
    A dollar-metered window adds `($used/$limit)`; Opus and Sonnet weekly
-   windows add `NN%/7d-opus`, `NN%/7d-sonnet` when the API sends them.
+   windows add `NN%/7d-opus`, `NN%/7d-sonnet` when the API sends them; a per-model
+   weekly window in the API's `limits[]` (e.g. Fable) always adds `NN%/7d-fable`.
 9. Pro/Max: both windows behind one icon, e.g.
    `⚠ 5h out ~5:22pm (1h13m) · 7d resets Tue 7pm (5d3h)`. Per window:
    `resets` at ≥ 90% (or when the API's `limits[]` severity is not "normal"),

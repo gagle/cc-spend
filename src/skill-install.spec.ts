@@ -175,6 +175,22 @@ describe("uninstallSpecSkill", () => {
     expect(existsSync(path.join(SPEC_SKILL_DIR, "context-check.mjs"))).toBe(true);
   });
 
+  it("specSkillStatus: missing, foreign, managed", async () => {
+    const { specSkillStatus, installSpecSkill, SPEC_SKILL_DIR } = await fresh();
+    const missing = specSkillStatus();
+    expect(missing).toMatchObject({ installed: null, foreign: false });
+    expect(missing.shipped).toMatch(/^[0-9a-f]{8}$/);
+    mkdirSync(SPEC_SKILL_DIR, { recursive: true });
+    writeFileSync(path.join(SPEC_SKILL_DIR, "SKILL.md"), "mine");
+    expect(specSkillStatus()).toMatchObject({ installed: null, foreign: true });
+    await installSpecSkill(yes);
+    expect(specSkillStatus()).toEqual({
+      installed: missing.shipped,
+      foreign: false,
+      shipped: missing.shipped,
+    });
+  });
+
   it("a foreign or missing skill is not ours: false, untouched", async () => {
     const { uninstallSpecSkill, SPEC_SKILL_DIR } = await fresh();
     expect(uninstallSpecSkill()).toBe(false);

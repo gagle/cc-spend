@@ -212,9 +212,17 @@ export async function runLive(args: LiveArgs): Promise<number> {
   const state = newLiveState();
   poll(state, Date.now(), true);
   let feed = readFeedState(key);
+  const shown = (nowMs: number): ReadonlyArray<SessionModel> =>
+    activeSessions(state, nowMs).filter(
+      (s) => args.session === null || s.sessionId.startsWith(args.session),
+    );
+  if (args.session !== null && shown(Date.now()).length === 0) {
+    process.stderr.write(`No active session starts with ${args.session}\n`);
+    return 1;
+  }
   if (args.json) {
     const nowMs = Date.now();
-    const json = liveJson(activeSessions(state, nowMs), nowMs, feed, args.session);
+    const json = liveJson(shown(nowMs), nowMs, feed, args.session);
     process.stdout.write(`${JSON.stringify(json, null, 2)}\n`);
     return 0;
   }
@@ -223,7 +231,7 @@ export async function runLive(args: LiveArgs): Promise<number> {
   let view: LiveView = "advisor";
 
   const frame = (): ReadonlyArray<string> => {
-    const sessions = activeSessions(state, Date.now());
+    const sessions = shown(Date.now());
     selected = Math.min(selected, Math.max(0, sessions.length - 1));
     return renderLive({
       sessions,

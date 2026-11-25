@@ -13,7 +13,7 @@ disable-model-invocation: true
 
 If the argument is a path to an existing `main.md`: do not create anything. Read that file and follow its protocol.
 
-Planning sets the cost of every later task, so it needs `opus`. If the session model is not `opus`, stop before any work and ask the user to switch (or to reply "go on" for a small request).
+Planning sets the cost of every later task, so it needs `opus` or `fable` (`fable` costs about 2× per token: plan on it only when the session already runs it). On any other model, stop before any work and ask the user to switch (or to reply "go on" for a small request). Tasks run on `opus` or `sonnet` only.
 
 ## Folder
 
@@ -95,7 +95,7 @@ protocol: a checkpoint, not `/compact`. Thresholds:
 checkpoint at 150k (`CONTEXT_AIM`, cc-spend `src/advisor.ts`), never later than window − 33k (`src/next-action.ts`);
 a new task in the same session only at ≤ 100k (leaves about 50k for the task before the checkpoint). Exit 0 ok (new task
 too), 3 stop before a new task (fresh session), 2 checkpoint now, 4 compacted since the last run (re-read the newest
-checkpoint section, go on). Tokens, not %: cost follows tokens re-read.
+checkpoint section, go on). Compaction = a new `compact_boundary` row in the transcript. Tokens, not %: cost follows tokens re-read.
 
 A checkpoint stops the session: write it, `spec-tool.mjs verify T<nn>` until it prints `Resume verified`, run
 `context-check.mjs --mark`, then stop. The user runs `/clear` (or opens a new session) and sends the resume line.
@@ -117,6 +117,8 @@ exact output of `node __SKILL_DIR__/spec-tool.mjs --spec <spec dir> resume`, cop
 
 `Follow <abs>/main.md: T<nn> <model>[, checkpoint <k>][ (waits on the user: GATE …)] (<abs>/tasks/T<nn>-<slug>.md)`
 
+When open tasks exist but none can run (all `BLOCKED`, or their `Needs` wait on one): `Follow <abs>/main.md: no task can run (waits on the user: T<nn> <status>; …)`.
+
 The user pastes it into the next session as is. It names main.md first, because main.md holds the protocol (DOING and
 checkpoint check, model check, bookkeeping); the task path only saves the lookup. A fresh session that gets the line
 still runs protocol step 1: if the named task is no longer the right one, step 1 wins. Every task file starts with
@@ -126,12 +128,13 @@ still runs protocol step 1: if the named task is no longer the right one, step 1
 
 - `context-check.mjs` (`--self-test`, `--mark`): context size and checkpoint state (exit 0/2/3/4).
 - `spec-tool.mjs` (`--self-test`): the spec folder (`new "words"`) and the bookkeeping edits of steps 5a-9.
-  `next F|D|Q|R|T|P` (next free id), `add <Section> "text"`
-  (context.md entry with the next id and date), `state "text"` (main.md Current state), `log "text"` (log.md),
+  `next F|D|Q|R|V|X|A|U|T|P` (next free id), `add <Section> "text"`
+  (context.md entry with the next id and date; `Read first`, `Rules`, `Repos and state` need `--id`), `state "text"` (main.md Current state), `log "text"` (log.md),
   `status T<nn> DONE "evidence"` (closed rows move to tasks-done.md), `task T<nn> "title" --needs … --before …`,
-  `checkpoint T<nn> FILE` (next section of checkpoints/T<nn>.md), `commit "msg"` (step 9 frozen-file check + commit),
+  `checkpoint T<nn> FILE|-` (next section of checkpoints/T<nn>.md; `-` reads stdin, no temp file), `commit "msg"` (step 9 frozen-file check + commit),
   `verify T<nn>` (after a checkpoint: required lines, SHAs exist, paths exist, repos and spec folder clean, tasks.md and
   main.md point at the checkpoint; exit 1 lists the gaps).
+  A `|` in a title or evidence is written as `\|`. Spec commits run no git hooks (local bookkeeping).
   Use it instead of ad-hoc edit scripts. A repo may have its own query tools: read its CLAUDE.md «Tools» line first.
 
 ## Task file template

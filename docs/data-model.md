@@ -125,7 +125,8 @@ closed: RecordEntry[] (newest 52), unseen: number | null }`; `RecordEntry` is
 applied); windows are `{ pct 0-100, resetsAt epoch s, usedDollars?, limitDollars?, severity? }`
 (`severity` from the response's `limits[]`: `session` → 5h, `weekly_all` →
 7d). `extraWindows` are the other `seven_day_<key>` windows with a reading
-(`{ key, ...window }`). `claudeCodeShare` (0-1) is Claude Code's row of
+(`{ key, ...window }`), then each per-model weekly window in `limits[]`
+(`scope.model.display_name` slugged to `key`, `percent`, `resets_at`; `model: true`). `claudeCodeShare` (0-1) is Claude Code's row of
 `seven_day_breakdown`. Every fetch sends `User-Agent: cc-spend/<version> (+https://github.com/gagle/cc-spend)`.
 A `resets` field in an older file is ignored. `plan` is `{ fetchedAt, rateLimitTier, subscriptionStatus, billingType, trialEndsAt }`
 from `/api/oauth/profile`, re-read daily. `claudeCodeLatest` is `{ version, fetchedAt }`, npm's `latest` of

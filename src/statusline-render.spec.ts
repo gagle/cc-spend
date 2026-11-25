@@ -459,10 +459,11 @@ describe("history parts", () => {
         extraWindows: [
           { key: "opus", pct: 55, resetsAt: null },
           { key: "omelette", pct: 1, resetsAt: null },
+          { key: "fable", pct: 12, resetsAt: null, model: true },
         ],
       },
     });
-    expect(line).toContain("⏱ 40%/5h ($2.00/$5.00) 20%/7d 55%/7d-opus");
+    expect(line).toContain("⏱ 40%/5h ($2.00/$5.00) 20%/7d 55%/7d-opus 12%/7d-fable");
     expect(line).not.toContain("omelette");
     expect(line).toContain("⚠ 5h resets");
     const flaggedAtRisk = sub({

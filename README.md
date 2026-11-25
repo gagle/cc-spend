@@ -126,7 +126,7 @@ cc-spend report       # where the $ went: trend, $ per day, bars by model, proje
 cc-spend live         # live view of every open session (Tab: details, q: quit)
 cc-spend calendar     # work days, daily max, history (Team/Enterprise)
 cc-spend settings     # choose and order the statusline parts
-cc-spend doctor       # check Node, Claude Code, the statusline, hooks, files
+cc-spend doctor       # check Node, Claude Code, the statusline, hooks, the /spec skill, files (--json)
 cc-spend uninstall    # remove it, restore your old statusline, remove the /spec skill
 ```
 
