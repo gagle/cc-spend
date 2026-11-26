@@ -7,11 +7,11 @@ later session continues from the folder's main.md after `/clear`. The skill's ow
 
 ## Files
 
-| Asset                                  | Installed as                              | Role                                                                                                                                       |
-| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `assets/skills/spec/SKILL.md`          | `~/.claude/skills/spec/SKILL.md`          | the skill: planning procedure, file contracts, the protocol copied into every main.md                                                      |
-| `assets/skills/spec/spec-tool.mjs`     | `~/.claude/skills/spec/spec-tool.mjs`     | spec folder bookkeeping: `new`, `next`, `add`, `state`, `log`, `status`, `task`, `checkpoint`, `commit`, `resume`, `verify`, `--self-test` |
-| `assets/skills/spec/context-check.mjs` | `~/.claude/skills/spec/context-check.mjs` | context size and checkpoint verdict from `cc-spend live --json --session <id>` (transcript fallback), exit 0/2/3/4                         |
+| Asset                                  | Installed as                              | Role                                                                                                                                               |
+| -------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assets/skills/spec/SKILL.md`          | `~/.claude/skills/spec/SKILL.md`          | the skill: planning procedure, file contracts, the protocol copied into every main.md                                                              |
+| `assets/skills/spec/spec-tool.mjs`     | `~/.claude/skills/spec/spec-tool.mjs`     | spec folder bookkeeping: `new`, `next`, `add`, `state`, `log`, `status`, `task`, `checkpoint`, `show`, `commit`, `resume`, `verify`, `--self-test` |
+| `assets/skills/spec/context-check.mjs` | `~/.claude/skills/spec/context-check.mjs` | context size, usage limits and checkpoint verdict from `cc-spend live --json --session <id>` (transcript fallback), exit 0/2/3/4                   |
 
 Both scripts are Node stdlib only (cc-spend already requires Node, Python is not on every Windows machine).
 `SKILL.md` is excluded from prettier (`.prettierignore`): padded tables would cost tokens on every `/spec`.
@@ -48,7 +48,10 @@ on every OS). The model never builds the path by hand. Why this location: `adrs/
 `context-check.mjs` keeps per-session state in `.state/<session>.json` inside its own folder (last tokens,
 the checkpoint mark, the newest `compact_boundary` id); files idle for 7 days are removed. It reads only the
 last 4 MB of the transcript. A compaction is a new `compact_boundary` system row since the last run; without
-one (no transcript), a 30k token drop counts instead.
+one (no transcript), a 30k token drop counts instead. It also exits 2 when `live --json` shows a 5h / 7d window at
+90 % or running out within 20 min (not `stale`, not already reset), or `budget.monthSpent` at 95 % of `monthCap`.
+Each such hit (window + its reset time, or the local month) fires once across sessions: `--mark` adds it to
+`.state/limits.json`.
 
 `spec-tool.mjs` behaviour the protocol relies on:
 
@@ -61,6 +64,10 @@ one (no transcript), a 30k token drop counts instead.
 - `add` gives `U` ids in `Request`; sections without an id letter need `--id`.
 - A `|` in a title or evidence is escaped as `\|`; rows split on unescaped `|` only.
 - `checkpoint T<nn> -` reads the body from stdin.
+- A checkpoint section needs a `Knowledge:` line (`none` allowed); `verify` checks that every id in it exists in
+  context.md and every `notes/…` file in it exists in the spec folder. `show <ids>` prints only those
+  context.md entries (with their indented lines), exit 1 when one is missing: a resumed session loads what it
+  learned without re-reading code or context.md whole.
 
 ## Tests
 

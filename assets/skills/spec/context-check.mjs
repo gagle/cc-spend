@@ -5,6 +5,10 @@
 // Exit 0 = ok (go on, a new task too), 3 = too big to start a new task (stop, fresh session), 2 = checkpoint now
 // (write it, verify it, stop, the user runs /clear), 4 = the context was compacted since the last run (re-read the
 // newest checkpoint section, then go on).
+// Limits: a 5h / 7d window at SPEC_LIMIT_PCT (90 %) or about to run out (≤ RUNOUT_MIN), or the month budget at
+// SPEC_BUDGET_PCT (95 %) of its cap, also gives exit 2: at the limit work stops mid-step and the context is lost.
+// Each hit fires once (key = window + its reset, or the month), kept in .state/limits.json by `--mark`, so the fresh
+// session after the checkpoint is not sent back to checkpoint by the same limit.
 // Per session state (<this folder>/.state/<session>.json): last tokens seen, the newest compaction marker and
 // whether a checkpoint was saved in this cycle (`--mark` after writing it). A saved checkpoint turns exit 2 into
 // 3 «checkpointed: stop». State files older than STATE_DAYS are removed.
@@ -22,7 +26,7 @@
 //                 measure real task growth from spec logs.
 // Source: `cc-spend live --json --session <id>` (the advisor the statusline uses: context, cache warm/TTL, tips);
 // falls back to reading the transcript when cc-spend is missing or fails.
-// Override: SPEC_CHECKPOINT_TOKENS, SPEC_NEW_TASK_TOKENS.
+// Override: SPEC_CHECKPOINT_TOKENS, SPEC_NEW_TASK_TOKENS, SPEC_LIMIT_PCT, SPEC_BUDGET_PCT.
 import {
   closeSync,
   existsSync,
@@ -44,6 +48,9 @@ import assert from "node:assert/strict";
 
 const CHECKPOINT_AT = Number(process.env.SPEC_CHECKPOINT_TOKENS ?? 150_000);
 const NEW_TASK_MAX = Number(process.env.SPEC_NEW_TASK_TOKENS ?? 100_000);
+const LIMIT_PCT = Number(process.env.SPEC_LIMIT_PCT ?? 90);
+const BUDGET_PCT = Number(process.env.SPEC_BUDGET_PCT ?? 95);
+const RUNOUT_MIN = 20; // a checkpoint takes a few turns: start it before the window runs out
 const COMPACT_DROP = 30_000; // fallback only: no transcript to read the compact_boundary row from
 const STATE_DAYS = 7;
 const TAIL_BYTES = 4 * 1024 * 1024; // the newest rows are all this reads of a long transcript
@@ -139,11 +146,46 @@ export function verdict(tokens) {
   return { tokens, window, at, status, code: { ok: 0, "new-session": 3, checkpoint: 2 }[status] };
 }
 
+const hhmm = (ms) => new Date(ms).toTimeString().slice(0, 5);
+
+// Limits near their end, from `live --json` `limits` / `budget`: [{ key, text }]. A reading whose window already
+// reset, or `stale`, says nothing about now.
+// ponytail: month key = local calendar month, budget periods that roll over mid-month may fire a second time.
+export function limitHits(limits, budget, nowMs) {
+  const hits = [];
+  for (const [name, w] of [
+    ["5h", limits?.fiveHour],
+    ["7d", limits?.sevenDay],
+  ]) {
+    if (!w || typeof w.usedPct !== "number" || w.verdict === "stale") continue;
+    const resets = Date.parse(w.resetsAt ?? "") || null;
+    if (resets !== null && resets <= nowMs) continue;
+    const out = Date.parse(w.exhaustsAt ?? "") || null;
+    const soon =
+      out !== null && out - nowMs <= RUNOUT_MIN * 60_000 && (resets === null || out < resets);
+    if (w.usedPct >= LIMIT_PCT || soon) {
+      hits.push({
+        key: `${name}@${w.resetsAt ?? "?"}`,
+        text: `${name} limit ${Math.round(w.usedPct)}%${out ? `, runs out ${hhmm(out)}` : ""}${resets ? `, resets ${hhmm(resets)}` : ""}`,
+      });
+    }
+  }
+  if (budget?.monthCap > 0 && budget.monthSpent >= (budget.monthCap * BUDGET_PCT) / 100) {
+    const d = new Date(nowMs);
+    hits.push({
+      key: `month@${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+      text: `month budget $${Math.round(budget.monthSpent)} of $${Math.round(budget.monthCap)}`,
+    });
+  }
+  return hits;
+}
+
 // cc-spend's advisor for this session, as the same shape contextOf returns plus its tips; null when unavailable.
 export function fromAdvisor(jsonText) {
-  let s;
+  let root, s;
   try {
-    s = JSON.parse(jsonText)?.sessions?.[0];
+    root = JSON.parse(jsonText);
+    s = root?.sessions?.[0];
   } catch {
     return null;
   }
@@ -156,6 +198,8 @@ export function fromAdvisor(jsonText) {
     ttlMin: (s.cache?.ttlSeconds ?? 300) >= 3600 ? 60 : 5,
     warm: s.cache?.warm ?? null,
     tips: (s.tips ?? []).map((t) => t.act).filter(Boolean),
+    limits: root.limits ?? null,
+    budget: root.budget ?? null,
     source: "cc-spend",
   };
 }
@@ -241,6 +285,60 @@ if (process.argv.includes("--self-test")) {
     fromAdvisor('{"sessions":[]}') === null && fromAdvisor("garbled") === null,
     "advisor unavailable",
   );
+  const now = Date.parse("2026-11-25T10:00:00.000Z");
+  const win = (usedPct, resetsAt = "2026-11-25T12:00:00.000Z", more = {}) => ({
+    usedPct,
+    resetsAt,
+    exhaustsAt: null,
+    verdict: "on-track",
+    ...more,
+  });
+  assert.deepEqual(
+    limitHits({ fiveHour: win(50), sevenDay: null }, null, now),
+    [],
+    "far from limits",
+  );
+  assert.ok(
+    limitHits({ fiveHour: win(91) }, null, now)[0].key === "5h@2026-11-25T12:00:00.000Z",
+    "5h at 90 %",
+  );
+  assert.ok(
+    limitHits({ sevenDay: win(95) }, null, now)[0].text.startsWith("7d limit 95%"),
+    "7d at 90 %",
+  );
+  assert.ok(
+    limitHits(
+      { fiveHour: win(60, undefined, { exhaustsAt: "2026-11-25T10:15:00.000Z" }) },
+      null,
+      now,
+    ).length === 1,
+    "runs out in 15 min",
+  );
+  assert.ok(
+    limitHits(
+      { fiveHour: win(60, undefined, { exhaustsAt: "2026-11-25T11:00:00.000Z" }) },
+      null,
+      now,
+    ).length === 0,
+    "runs out in 1 h: not yet",
+  );
+  assert.ok(
+    limitHits({ fiveHour: win(99, "2026-11-25T09:00:00.000Z") }, null, now).length === 0,
+    "window reset",
+  );
+  assert.ok(
+    limitHits({ fiveHour: win(99, undefined, { verdict: "stale" }) }, null, now).length === 0,
+    "stale",
+  );
+  assert.ok(
+    limitHits(null, { monthSpent: 96, monthCap: 100 }, now)[0].key === "month@2026-11",
+    "month budget at 95 %",
+  );
+  assert.ok(limitHits(null, { monthSpent: 80, monthCap: 100 }, now).length === 0, "budget ok");
+  const advL = fromAdvisor(
+    JSON.stringify({ limits: { fiveHour: win(91) }, budget: null, sessions: [{ context: 1 }] }),
+  );
+  assert.ok(advL.limits.fiveHour.usedPct === 91 && advL.budget === null, "advisor limits");
   assert.ok(verdict(40_000).status === "ok", "ok");
   assert.ok(verdict(99_000).status === "ok", "next task still fits");
   assert.ok(verdict(120_000).status === "new-session", "new-session");
@@ -321,12 +419,24 @@ try {
 const s = step(prev, ctx.tokens, process.argv.includes("--mark"), boundaryOf(recent));
 mkdirSync(dir, { recursive: true });
 writeFileSync(sf, JSON.stringify(s.state));
+const lf = join(dir, "limits.json"); // limit hits already checkpointed, all sessions
+let seen = [];
+try {
+  seen = JSON.parse(readFileSync(lf, "utf8"));
+} catch {
+  /* none yet */
+}
+const hits = limitHits(ctx.limits, ctx.budget, Date.now()).filter((h) => !seen.includes(h.key));
+if (process.argv.includes("--mark") && hits.length > 0)
+  writeFileSync(lf, JSON.stringify([...seen, ...hits.map((h) => h.key)].slice(-20)));
 const v = verdict(ctx.tokens);
 let { status, code } = v;
 if (s.compacted)
   [status, code] = ["compacted: re-read the newest checkpoint section, then go on", 4];
 else if (status === "checkpoint" && s.marked)
   [status, code] = ["checkpointed: stop, the user runs /clear and sends the resume line", 3];
+else if (hits.length > 0 && !process.argv.includes("--mark"))
+  [status, code] = [`limit: ${hits.map((h) => h.text).join("; ")}: checkpoint now, then stop`, 2];
 const k = (n) => `${Math.round(n / 1000)}k`;
 const untilMs = ctx.at ? ctx.at + ctx.ttlMin * 60_000 : null;
 const warm = ctx.warm ?? (untilMs !== null && Date.now() < untilMs);

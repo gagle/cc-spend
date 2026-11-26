@@ -30,6 +30,8 @@ Planning sets the cost of every later task, so it needs `opus` or `fable` (`fabl
     P01-<slug>.md   one file per pending decision: analysis, options, decision (not frozen)
   checkpoints/
     T01.md          one file per task with context checkpoints, one section per checkpoint
+  notes/
+    T01-<topic>.md  research too long for one context.md line (code map, call flow); opened by name only
   .git/          local history, one commit per task, never pushed
 ```
 
@@ -46,7 +48,8 @@ never overwrites (adds `-2`), runs `git init` and prints the absolute path. Neve
 | `tasks.md` | one row per task: Id, Task, Model, Needs, Status, Evidence, File | every turn | Status values: `TODO`, `DOING`, `DONE`, `BLOCKED <why>`, `SKIPPED <why>`, `SUPERSEDED by T<nn>`, `GATE <what>`. |
 | `context.md` | all knowledge, with ids and dates | every turn that learns something | Append new ids. Never rewrite an entry silently: add an `Amended <date>:` line. |
 | `tasks/T<nn>-*.md` | the exact context and instructions for one turn | created before the turn | Frozen once its status leaves `TODO`. Never holds status, model or result. |
-| `checkpoints/T<nn>.md` | one section `## Checkpoint <k> (<date>)` per pause: steps done with evidence, step in progress, steps left, next command, WIP SHAs | the turn that hits the context limit | `k` counts from 1 per task. The newest section is the resume point. A section is never edited after a later one exists. |
+| `checkpoints/T<nn>.md` | one section `## Checkpoint <k> (<date>)` per pause: steps done with evidence, step in progress, steps left, next command, WIP SHAs, knowledge index | the turn that hits the context limit or a usage limit | `k` counts from 1 per task. The newest section is the resume point. A section is never edited after a later one exists. |
+| `notes/T<nn>-<topic>.md` | what was read and learned, when one `F` line is too short: per file the symbols, signatures, constants, data/control flow that matter | the turn that learns it (always before a checkpoint) | Facts, not history. Named in a checkpoint `Knowledge:` line; opened only when the next step needs it. Amend with a dated line. |
 | `decisions/P<nn>-*.md` | one pending decision: evidence, analysis done, to investigate, options, recommendation, final decision | the turn that finds it, the turn that decides it | Written when found (protocol step 8). Status lives in the file. A decision a pending task needs gets an `opus` decide task placed in that task's `Needs`. |
 
 Task ids are monotonic (`T01`, `T02`...). Never renumber, never reuse. Order comes from `Needs`.
@@ -97,13 +100,18 @@ a new task in the same session only at ≤ 100k (leaves about 50k for the task b
 too), 3 stop before a new task (fresh session), 2 checkpoint now, 4 compacted since the last run (re-read the newest
 checkpoint section, go on). Compaction = a new `compact_boundary` row in the transcript. Tokens, not %: cost follows tokens re-read.
 
+Usage limits: exit 2 also when a 5h or 7d window is at 90 % or runs out within 20 min, or the month budget is at
+95 % of its cap (`live --json` `limits` / `budget`; `SPEC_LIMIT_PCT`, `SPEC_BUDGET_PCT`). At the limit work stops
+mid-step and the session context is lost, so checkpoint first. Each hit fires once (`--mark` records it), so the next
+session is not sent back to checkpoint by the same limit.
+
 A checkpoint stops the session: write it, `spec-tool.mjs verify T<nn>` until it prints `Resume verified`, run
 `context-check.mjs --mark`, then stop. The user runs `/clear` (or opens a new session) and sends the resume line.
 Baseline cost: main.md and tasks.md are read every turn, so the log lives in log.md and closed rows in tasks-done.md.
 
 ## Writing style of the spec files (caveman ultra)
 
-Every md the spec writes (main.md Current state, context.md, tasks.md, tasks/, checkpoints/, decisions/, log.md) is
+Every md the spec writes (main.md Current state, context.md, tasks.md, tasks/, checkpoints/, notes/, decisions/, log.md) is
 telegraphic: no articles, no filler, no full sentences, fragments and symbols (`→ ∴ & ≠ ≤`), one fact per line.
 Example: `F3 (2026-11-25) cache TTL 5m ← transcript ephemeral_5m_input_tokens > 0`, not «We found that the cache…».
 Never compressed, byte-exact: paths, commands with every flag, SHAs, ids, symbols, config keys, error text, numbers,
@@ -126,13 +134,14 @@ still runs protocol step 1: if the named task is no longer the right one, step 1
 
 ## Tools (in this skill folder; `--help` lists every option)
 
-- `context-check.mjs` (`--self-test`, `--mark`): context size and checkpoint state (exit 0/2/3/4).
+- `context-check.mjs` (`--self-test`, `--mark`): context size, usage limits and checkpoint state (exit 0/2/3/4).
 - `spec-tool.mjs` (`--self-test`): the spec folder (`new "words"`) and the bookkeeping edits of steps 5a-9.
   `next F|D|Q|R|V|X|A|U|T|P` (next free id), `add <Section> "text"`
   (context.md entry with the next id and date; `Read first`, `Rules`, `Repos and state` need `--id`), `state "text"` (main.md Current state), `log "text"` (log.md),
   `status T<nn> DONE "evidence"` (closed rows move to tasks-done.md), `task T<nn> "title" --needs … --before …`,
-  `checkpoint T<nn> FILE|-` (next section of checkpoints/T<nn>.md; `-` reads stdin, no temp file), `commit "msg"` (step 9 frozen-file check + commit),
-  `verify T<nn>` (after a checkpoint: required lines, SHAs exist, paths exist, repos and spec folder clean, tasks.md and
+  `checkpoint T<nn> FILE|-` (next section of checkpoints/T<nn>.md; `-` reads stdin, no temp file), `show F3 D2 …`
+  (only these context.md entries: the lazy load), `commit "msg"` (step 9 frozen-file check + commit),
+  `verify T<nn>` (after a checkpoint: required lines, SHAs exist, paths exist, `Knowledge:` ids and notes/ files exist, repos and spec folder clean, tasks.md and
   main.md point at the checkpoint; exit 1 lists the gaps).
   A `|` in a title or evidence is written as `\|`. Spec commits run no git hooks (local bookkeeping).
   Use it instead of ad-hoc edit scripts. A repo may have its own query tools: read its CLAUDE.md «Tools» line first.
@@ -199,14 +208,19 @@ Created <date>.
 - tasks/: one frozen file per task
 - decisions/: one file per pending decision (analysis, options, final decision)
 - checkpoints/: one file per task, one section per context checkpoint (newest section = resume point)
+- notes/: research notes, opened by name only (from a checkpoint `Knowledge:` line)
 
 ## Protocol (every turn)
 Do not spawn subagents. Run one task at a time.
 1. Read this file and tasks.md (not log.md, not tasks-done.md). If a task is `DOING`: read the newest section of `checkpoints/T<nn>.md` (if any), check its
-   done steps against the real state (files, SHAs, command results), then continue that task from the checkpoint's
+   done steps against the real state (files, SHAs, command results). Lazy load its `Knowledge:` line: run
+   `spec-tool.mjs show <ids>` and open a notes/ file only when the next step needs it. Knowledge replaces the reading:
+   do not re-read a file or re-run a search to learn what it already says; read a file again only to edit it, and only
+   the range you edit. Then continue that task from the checkpoint's
    next step (no checkpoint: a session died mid-task, check the done evidence, then finish it). Else pick the first
    `TODO` task whose `Needs` are all `DONE` (a Need missing from tasks.md is in tasks-done.md, so `DONE`).
-2. Open only that task file. Read context.md only if the task file lacks something, and record that gap in step 6.
+2. Open only that task file. If it lacks something, `spec-tool.mjs show <ids>` the context.md entries it needs (read
+   context.md whole only when no id is known), and record that gap in step 6.
 3. Model check. Compare the Model in tasks.md with the current session model (`opus` = medium effort). If they differ: write
    `Waiting on user: run T<nn> on <model>` in Current state. Ask the user to start a new session on that model and send
    the resume line (a fresh session re-reads less context than `/model` in a long session; use `/model` only when the
@@ -214,17 +228,22 @@ Do not spawn subagents. Run one task at a time.
 4. Set the task to `DOING` in tasks.md before any work.
 5. Do the task. Verify the done evidence yourself (diff, gate command, SHA). No evidence: keep `DOING` or set
    `BLOCKED <why>`. Context check: run `node __SKILL_DIR__/context-check.mjs` after every instruction step
-   and before any big read, build or test run. Exit 2 → checkpoint (step 5a). Exit 3 is fine inside a task. Exit 4 =
+   and before any big read, build or test run. Exit 2 (context or a usage limit) → checkpoint (step 5a). Exit 3 is fine inside a task. Exit 4 =
    the context was compacted: re-read Current state and the newest section of `checkpoints/T<nn>.md`, check it against
    the real state, go on. Cost: put long command output in a scratch file and read only the needed part; edit code in
    small `Edit` pieces, never re-send a whole function.
-5a. Checkpoint (context too big; this session stops, the task goes on after `/clear`):
+5a. Checkpoint (context too big or a usage limit near; this session stops, the task goes on after `/clear`):
    - Finish or undo the step in progress so the work tree is consistent; in each repo commit it as
      `wip(T<nn>): <step>` on the work branch (never push a WIP, never squash it later without the user).
    - Append a section `## Checkpoint <k> (<date>)` to `checkpoints/T<nn>.md` (one file per task; earlier sections are
      never edited) with these labeled lines: `Steps done:` (with evidence), `In progress:` (exact state),
-     `Steps left:`, `Next command:`, `Files:` (absolute paths), `WIP SHAs:`, plus traps learned. Only what a fresh
-     context needs, no history.
+     `Steps left:`, `Next command:`, `Files:` (absolute paths), `WIP SHAs:`, `Knowledge:` (one line per item: an id
+     or a notes/ file + few words what it answers), plus traps learned. Only what a fresh context needs, no history.
+   - Research only (nothing changed yet, only read, searched, learned): no WIP commit; `Files: none`, `WIP SHAs:
+     none`. The knowledge is the work: before the section, write every finding a later step needs as `F`/`D`/`X`/`V`
+     ids (path + symbol + what it does, exact signatures and values) and longer maps in `notes/T<nn>-<topic>.md`.
+     Write also the questions still open and where to look next (`Steps left:`), and what was ruled out (`X`), so no
+     file or search is read twice. `Next command:` = the next search to run or the first edit to make.
    - Save knowledge as in step 6 (context.md, then main.md Current state `Paused at T<nn> step <s>, checkpoint
      checkpoints/T<nn>.md § <k>` and one log.md line). tasks.md: status stays `DOING`, Evidence `checkpoint <k>: <steps done>`.
    - Step 9 commit with message `T<nn> checkpoint <k>`.

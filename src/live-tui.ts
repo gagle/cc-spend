@@ -172,6 +172,9 @@ export function liveJson(
   const ok = feed.kind === "ok" ? feed.feed : null;
   return {
     at: new Date(nowMs).toISOString(),
+    // account-wide, from feed.json: null when no feed (no init / no refresh yet) or no reading
+    limits: { fiveHour: ok?.limits.fiveHour ?? null, sevenDay: ok?.limits.sevenDay ?? null },
+    budget: ok?.budget ?? null,
     sessions: sessions
       .filter((s) => session === null || s.sessionId.startsWith(session))
       .map((s) => {

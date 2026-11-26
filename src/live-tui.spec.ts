@@ -187,6 +187,16 @@ describe("liveJson", () => {
       "s1",
     ) as typeof json;
     expect(withFeed.sessions).toHaveLength(1);
+    expect(json).toMatchObject({ limits: { fiveHour: null, sevenDay: null }, budget: null });
+    const fiveHour = { usedPct: 92, resetsAt: "2026-10-18T12:00:00.000Z", verdict: "at-risk" };
+    const budget = { monthSpent: 190, monthCap: 200 };
+    const full = liveJson(
+      sessions,
+      NOW,
+      parseFeed(JSON.stringify({ schemaVersion: 1, limits: { fiveHour, sevenDay: null }, budget })),
+      null,
+    );
+    expect(full).toMatchObject({ limits: { fiveHour, sevenDay: null }, budget });
     const none = liveJson(
       [{ ...(sessions[0] as (typeof sessions)[number]), lastMain: null }],
       NOW,

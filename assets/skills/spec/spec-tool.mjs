@@ -33,6 +33,7 @@ const HELP = `spec-tool.mjs [--spec DIR] <command>
   task T55 "title" --model opus --needs T40 [--before T43] [--status TODO]
                                        add a row (file tasks/T55-<slug>.md; write that file yourself)
   checkpoint T40 FILE|-                append FILE (- = stdin) as «## Checkpoint <k> (<date>)» to checkpoints/T40.md
+  show F3 D2 …                         print only these context.md entries (lazy load: never read it whole)
   commit "message"                     step 9: refuse if a non-TODO task file changed, then git add -A + commit
   resume                               the exact last line of every turn: main.md, next task, model, task file
                                        (or the open tasks that wait, when none can run)
@@ -61,7 +62,9 @@ const CHECKPOINT_FIELDS = [
   "next command",
   "files",
   "wip shas",
+  "knowledge",
 ];
+const ID_RE = /\b[FDQRVXAU]\d+\b/g;
 
 class SpecError extends Error {}
 
@@ -245,6 +248,34 @@ export function checkpoint(spec, tid, body) {
   return k;
 }
 
+/** context.md entries by id: the «- <id> …» line plus its indented lines; missing ids listed in `missing`. */
+export function show(spec, ids) {
+  const lines = read(path.join(spec, "context.md")).split("\n");
+  const out = [];
+  const missing = [];
+  for (const id of ids) {
+    const i = lines.findIndex((l) => new RegExp(`^- ${escapeRe(id)}\\b`).test(l));
+    if (i < 0) {
+      missing.push(id);
+      continue;
+    }
+    let j = i + 1;
+    while (j < lines.length && /^\s+\S/.test(lines[j])) j++;
+    out.push(...lines.slice(i, j));
+  }
+  return { text: out.join("\n"), missing };
+}
+
+/** A checkpoint field's text: its «Name:» line plus the lines up to the next «Name:» label. */
+const fieldOf = (section, name) => {
+  const lines = section.split("\n");
+  const i = lines.findIndex((l) => l.toLowerCase().startsWith(`${name}:`));
+  if (i < 0) return "";
+  let j = i + 1;
+  while (j < lines.length && !/^[A-Z][A-Za-z ]*:/.test(lines[j])) j++;
+  return lines.slice(i, j).join("\n");
+};
+
 export function commit(spec, message) {
   const porcelain =
     spawnSync("git", ["status", "--porcelain"], { cwd: spec, encoding: "utf8" }).stdout ?? "";
@@ -328,6 +359,14 @@ export function verify(spec, tid) {
   const gaps = CHECKPOINT_FIELDS.filter((f) => !low.includes(f)).map(
     (f) => `checkpoint ${k} has no «${f}» line`,
   );
+  // Knowledge: ids must exist in context.md, notes/ files in the folder (a fresh session loads them by name).
+  const knowledge = fieldOf(newest, "knowledge");
+  const { missing } = show(dir, [...new Set(knowledge.match(ID_RE) ?? [])]);
+  for (const id of missing) gaps.push(`Knowledge names ${id}: not in context.md`);
+  for (const [, f] of knowledge.matchAll(/(?:^|[\s`(])(notes\/[^\s`'")|,]+)/g)) {
+    const note = f.replace(/[.:;]+$/, "");
+    if (!existsSync(path.join(dir, note))) gaps.push(`Knowledge names ${note}: no such file`);
+  }
   const taskLines = rows(path.join(dir, "tasks.md"));
   const row = taskLines.find((l) => l.startsWith(`| ${tid} |`)) ?? "";
   if (!row.includes(" DOING ") || !row.includes(`checkpoint ${k}`)) {
@@ -464,7 +503,7 @@ function selfTest() {
     checkpoint(
       s,
       "T02",
-      `Steps done: 1\nIn progress: 2\nSteps left: 3\nNext command: make\nFiles: ${path.join(repo, "f.txt")}\nWIP SHAs: ${sha}\n`,
+      `Steps done: 1\nIn progress: 2\nSteps left: 3\nNext command: make\nFiles: ${path.join(repo, "f.txt")}\nWIP SHAs: ${sha}\nKnowledge: F1 D4\n`,
     );
     status(s, "T02", "DOING", "checkpoint 3: 1");
     state(s, "Paused at T02 step 2, checkpoint checkpoints/T02.md § 3");
@@ -527,7 +566,7 @@ function selfTest() {
     task(s, "T05", "after", "opus", "T04", undefined, "TODO");
     assert.ok(resume(s).includes("no task can run (waits on the user: T04 BLOCKED"), resume(s));
 
-    const cp2 = `Steps done: 1 (1000000 tokens)\nIn progress: 2\nSteps left: 3\nNext command: /clear\nFiles: ${path.join(repo, "f.txt")} in /tmp/x-71844435-ed67-9c64bf0f9f03/y\nWIP SHAs: ${sha}\n`;
+    const cp2 = `Steps done: 1 (1000000 tokens)\nIn progress: 2\nSteps left: 3\nNext command: /clear\nFiles: ${path.join(repo, "f.txt")} in /tmp/x-71844435-ed67-9c64bf0f9f03/y\nWIP SHAs: ${sha}\nKnowledge: none\n`;
     status(s, "T04", "DOING", "checkpoint 1: 1");
     checkpoint(s, "T04", cp2);
     mkdirSync(path.join(s, "tasks"), { recursive: true });
@@ -542,6 +581,27 @@ function selfTest() {
       gaps.some((x) => x.includes("/tmp/x-71844435")),
       "a real missing path is still a gap",
     );
+
+    // Research-only checkpoint: no repo change, knowledge as ids + a notes file, loaded by name.
+    w(
+      "context.md",
+      `${r("context.md")}\n## Facts\n- F7 (d) src/x.ts \`run\` reads y\n  detail line\n`,
+    );
+    mkdirSync(path.join(s, "notes"), { recursive: true });
+    w(path.join("notes", "T04-map.md"), "# map\n");
+    checkpoint(
+      s,
+      "T04",
+      "Steps done: read src/x.ts\nIn progress: none\nSteps left: 2\nNext command: edit run\nFiles: none\nWIP SHAs: none\nKnowledge:\n- F7 run reads y\n- notes/T04-map.md\n- F99\n- notes/gone.md\n",
+    );
+    const rg = verify(s, "T04");
+    assert.ok(rg.includes("Knowledge names F99: not in context.md"), rg.join("; "));
+    assert.ok(rg.includes("Knowledge names notes/gone.md: no such file"), rg.join("; "));
+    assert.ok(!rg.some((x) => x.includes("F7") || x.includes("T04-map")), rg.join("; "));
+    assert.deepEqual(show(s, ["F7", "F99"]), {
+      text: "- F7 (d) src/x.ts `run` reads y\n  detail line",
+      missing: ["F99"],
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -596,6 +656,14 @@ function main(argv) {
       return console.log(
         `checkpoint ${checkpoint(s, a, b === "-" ? readFileSync(0, "utf8") : read(b))}`,
       );
+    case "show": {
+      need(a);
+      const { text, missing } = show(s, positionals.slice(1));
+      if (text) console.log(text);
+      if (missing.length) console.error(`not in context.md: ${missing.join(" ")}`);
+      process.exitCode = missing.length ? 1 : 0;
+      return;
+    }
     case "commit":
       need(a);
       return console.log(commit(s, a));

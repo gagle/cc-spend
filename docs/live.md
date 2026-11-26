@@ -112,13 +112,17 @@ shows the rest"; the frame never scrolls the alternate screen. `--once` and
 pipes print the spaced frame whole. `verdict` `insufficient-data` / `stale`
 print words, never a number.
 
-`--json` (`liveJson`) prints one snapshot and exits: `{ at, sessions }`, per
+`--json` (`liveJson`) prints one snapshot and exits: `{ at, limits, budget, sessions }`.
+`limits` (`fiveHour`, `sevenDay`: the feed's `FeedWindow` or null) and `budget`
+(the feed's `budget` or null) are account-wide, from feed.json; null when there
+is no feed. Per
 active session `sessionId`, `project`, `branch`, `turns`, `usd`, `model`,
 `context`, `contextStatus` (`contextStatus`), `cache` (`ttlSeconds`, `warm`,
 `warmUntil` = last main-thread turn + TTL, `recacheTokensIfCold` = the cached
 prefix), `scores` (`scorecard`) and `tips` (`adviseNow`), the same numbers the
 advisor view draws. `--session <id>` keeps the sessions whose id starts with
-it. Used by the `/spec` skill's context check to decide checkpoint or go on.
+it. Used by the `/spec` skill's context check to decide checkpoint or go on
+(context size, and a limit or the month budget near its end).
 
 ## `report --session` (`src/session-report.ts`)
 
