@@ -543,7 +543,7 @@ describe("formatRecord", () => {
       .toMatchInlineSnapshot(`
       "RECORD #2 DONE  Nov 12 → Nov 18  1 of 5 habits on target
         0 of 5 habits better than the week before
-        focus subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet: ✔ kept"
+        focus subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1: ✔ kept"
     `);
     const first = strip(
       formatRecord(
