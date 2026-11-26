@@ -322,7 +322,8 @@ export function runProblem(
   check: { readonly code: number } | null,
 ): string | null {
   if (result === null) return "no result JSON on stdout";
-  if (result.subtype !== "success" || result.isError) return `ended with ${result.subtype}`;
+  if (result.subtype !== "success") return `ended with ${result.subtype}`;
+  if (result.isError) return `ended with an error (${result.terminalReason ?? "no reason given"})`;
   if (result.denials > 0) return `${String(result.denials)} permission denial(s)`;
   if (metrics === null) return "no transcript for the session";
   if (check !== null && check.code !== 0) return `check failed (exit ${String(check.code)})`;

@@ -284,7 +284,18 @@ describe("runProblem", () => {
     ).toBe("ended with error_max_budget_usd");
     expect(
       runProblem({ ...(okResult as NonNullable<typeof okResult>), isError: true }, m, null),
-    ).toBe("ended with success");
+    ).toBe("ended with an error (no reason given)");
+    expect(
+      runProblem(
+        {
+          ...(okResult as NonNullable<typeof okResult>),
+          isError: true,
+          terminalReason: "api_error",
+        },
+        m,
+        null,
+      ),
+    ).toBe("ended with an error (api_error)");
     expect(runProblem({ ...(okResult as NonNullable<typeof okResult>), denials: 2 }, m, null)).toBe(
       "2 permission denial(s)",
     );
