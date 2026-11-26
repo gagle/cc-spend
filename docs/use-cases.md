@@ -108,6 +108,13 @@ and why) or, with Tab, where the $ went bar by bar. `--once` prints one frame, `
 that session (no active session with that id prefix → exit 1).
 Read-only. See `docs/live.md`.
 
+## `cc-spend bench`
+
+`bench run <name> --label <l> --prompt <text>` runs the prompt headless (warm-ups, then `--runs`) from a
+snapshot of the working copy and saves every metric; apply a change, run it again under another label;
+`bench compare <name>` prints medians, Δ, tools, $ by skill, what changed and the verdict (`consumes
+less`, `consumes more`, `no clear change`). See `docs/bench.md`.
+
 ## `cc-spend record`
 
 How you're doing: each habit against its target, last week and your start (the

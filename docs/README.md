@@ -16,6 +16,7 @@ keeps Claude Code spend predictable.
 | [transcript-index.md](./transcript-index.md)                 | transcript reader, rollups, `report`, Node-free shared modules                                   | transcripts, subagent, report          |
 | [coach.md](./coach.md)                                       | coaching rules, `insights`, snooze, the coach part                                               | advice, findings, savings              |
 | [record.md](./record.md)                                     | `record`: back-to-back periods vs a baseline, habit scores, focus, prompt counts, `--month` view | record, baseline, habits, focus, month |
+| [bench.md](./bench.md)                                       | `bench`: one prompt before and after a change, every metric, did it consume less                 | bench, baseline, A/B, skill, verdict   |
 | [live.md](./live.md)                                         | `live` meters, the advisor (scorecard, do now), `report --session` burn-up                       | real time, advisor, sparkline          |
 | [use-cases.md](./use-cases.md)                               | each operation end-to-end, calendar keys, statusline segments                                    | init, calendar, segments               |
 | [performance.md](./performance.md)                           | measured timings and what keeps the hot paths fast                                               | latency, startup                       |

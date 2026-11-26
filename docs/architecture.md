@@ -79,6 +79,8 @@ live-tui.ts            `live`: tails active transcripts, reads feed.json, 1 s re
 session-report.ts      `report --session`: one session's files → burn-up and summary
 record.ts              pure record: snapshots, habit scores, lifecycle, the `record` and `--month` screens
 record-store.ts        records.json, snapshots from the index, `advanceRecord`, `monthView`, `record` args
+bench.ts               pure `bench`: args, transcript metrics, comparison, verdict, render
+bench-run.ts           `bench` I/O: git snapshot + worktree, fingerprint, `claude -p` runs, label files
 ```
 
 `live` and `report --session` read transcripts on their own; they never write

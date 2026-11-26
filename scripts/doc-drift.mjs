@@ -55,6 +55,7 @@ const DOC_MAP = {
     "src/refresh.ts",
   ],
   "docs/record.md": ["src/record.ts", "src/record-store.ts"],
+  "docs/bench.md": ["src/bench.ts", "src/bench-run.ts"],
   "docs/history-and-feed.md": [
     "src/limits-history.ts",
     "src/sessions-map.ts",

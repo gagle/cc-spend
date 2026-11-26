@@ -31,6 +31,13 @@ Operations:
   record            How you're doing: each habit against its target, last week and your start, and
                     what to fix next. Weeks start and end by themselves. --all (every week),
                     --month (month by month), --days <N> (next length), --json, --account <key>
+  bench run <name>  Run one prompt headless (claude -p) under a label and keep every metric: $, tokens,
+                    context, tools, skills, time. --label <l> --prompt <text> | --prompt-file <path>,
+                    --runs <N> (3), --warmup <N> (1), --model <m>, --budget <$> (2 per run),
+                    --check "<cmd>" (must pass), --env NAME=value, --claude <path>, --in-place,
+                    -- <claude args>
+  bench compare <name> [<a> <b>]
+                    Did the change consume less? Medians, Δ, what changed, verdict. --json
 
 Flags:
   -h, --help        Print this help and exit
@@ -448,6 +455,18 @@ async function dispatch(argv: ReadonlyArray<string>): Promise<number> {
   if (operationArg === "report") return runReportOperation(rest);
   if (operationArg === "insights") return runInsightsOperation(rest);
   if (operationArg === "record") return runRecordOperation(rest);
+  if (operationArg === "bench") {
+    const [bench, run] = await Promise.all([import("./bench.js"), import("./bench-run.js")]);
+    const args = bench.parseBenchArgs(rest);
+    if (typeof args === "string") throw new Error(`${args}\nUse --help for help.`);
+    if (args.kind === "compare") {
+      console.log(run.compareBench(args));
+      return 0;
+    }
+    return run.runBench(args, process.cwd(), (line) => {
+      console.error(line);
+    });
+  }
   if (operationArg === "live") {
     const live = await import("./live-tui.js");
     const args = live.parseLiveArgs(rest);

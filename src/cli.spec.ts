@@ -52,6 +52,13 @@ vi.mock("./refresh.js", () => ({
   writeFeed: (key: string) => writeFeedMock(key) as unknown,
 }));
 
+const runBenchMock = vi.fn();
+const compareBenchMock = vi.fn();
+vi.mock("./bench-run.js", () => ({
+  runBench: (...args: Array<unknown>) => runBenchMock(...args) as unknown,
+  compareBench: (...args: Array<unknown>) => compareBenchMock(...args) as unknown,
+}));
+
 const catchUpMock = vi.fn().mockReturnValue(true);
 vi.mock("./transcript-index.js", () => ({ catchUp: () => catchUpMock() as unknown }));
 
@@ -459,6 +466,31 @@ describe("insights", () => {
     expect(log).toHaveBeenLastCalledWith(expect.stringContaining("What cc-spend insights checks"));
     expect(await runCli(["insights", "--rules", "--json"])).toBe(0);
     expect(log).toHaveBeenLastCalledWith(expect.stringContaining('"found": false'));
+  });
+});
+
+describe("bench", () => {
+  it("run hands the parsed args, cwd and a stderr log over; compare prints; bad args throw", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    runBenchMock.mockImplementation(
+      (_args: unknown, _cwd: unknown, say: (line: string) => void) => {
+        say("progress");
+        return 1;
+      },
+    );
+    compareBenchMock.mockReturnValue("table");
+    const { runCli } = await fresh();
+    expect(await runCli(["bench", "run", "spec", "--label", "base", "--prompt", "hi"])).toBe(1);
+    expect(runBenchMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "run", name: "spec", label: "base" }),
+      process.cwd(),
+      expect.any(Function),
+    );
+    expect(errors).toHaveBeenCalledWith("progress");
+    expect(await runCli(["bench", "compare", "spec"])).toBe(0);
+    expect(log).toHaveBeenCalledWith("table");
+    await expect(runCli(["bench", "walk"])).rejects.toThrow("bench needs run or compare");
   });
 });
 

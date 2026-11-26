@@ -357,6 +357,15 @@ payload() { printf '%s' "$1" | HOME=$SANDBOX node /path/to/cc-spend/bin/cc-spend
 | T13 | `ccs live --json \| jq '{limits, budget}'` with and without feed.json                                                            | `fiveHour` / `sevenDay` with `usedPct`, `resetsAt`, `verdict`; `budget` with `monthSpent`, `monthCap`; all null without a feed       | `src/live-tui.spec.ts`                                         |
 | T14 | research-only checkpoint (`Files: none`, `WIP SHAs: none`, `Knowledge: F7 notes/T01-map.md`); `verify T01`; `show F7 F99`        | `Resume verified` only when F7 and the notes file exist, else `Knowledge names …`; `show` prints F7, exit 1 `not in context.md: F99` | `spec-tool.mjs --self-test`                                    |
 
+## U. Bench (2026-11-26)
+
+| ID  | Steps                                                                                                                        | Expected                                                                                                                  | Covered by                      |
+| --- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| U1  | in a git repo with an uncommitted CLAUDE.md edit: `ccs bench run t --label a --prompt "What is 2+2?" --model haiku --runs 2` | first line names the worktree and the most it can cost; one warm-up and two runs `ok`; `git status` of the repo unchanged | `src/bench-run.spec.ts`, manual |
+| U2  | grow CLAUDE.md, `ccs bench run t --label b …` same prompt, then `ccs bench compare t`                                        | `first context` and `context sent tok` up; `changed: repo files (CLAUDE.md)`; a verdict line                              | `src/bench.spec.ts`, manual     |
+| U3  | `ccs bench run t --label c --prompt x --check "exit 1" --runs 1`                                                             | the run shows `dropped: check failed (exit 1)`, exit 1                                                                    | `src/bench-run.spec.ts`         |
+| U4  | `ccs bench run t --label d --prompt x` outside a git repo                                                                    | error naming `--in-place`; with `--in-place` it runs in the folder                                                        | `src/bench-run.spec.ts`         |
+
 ## Consequences
 
 The plan is a release gate. A new feature adds rows here in the same change;
