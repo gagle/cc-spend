@@ -265,6 +265,7 @@ payload() { printf '%s' "$1" | HOME=$SANDBOX node /path/to/cc-spend/bin/cc-spend
 | P14 | Pro/Max account; `statusline.json` with `"resets"` in a row; one refresh                             | no `↺` part, no error; the refresh request sends `User-Agent: cc-spend/<version> (+https://github.com/gagle/cc-spend)` and no `cedar_ember`                | `src/statusline-layout.spec.ts`, `src/anthropic-usage.spec.ts` |
 | P15 | finish a few Claude Code sessions, then `ccs report week`                                            | `Claude Code counted $… for N of these sessions: $… (…%) more than the transcripts show…`; no `Claude Code prices …` line while the price table is current | `src/report.spec.ts`                                           |
 | P16 | machine set up before the rename (`~/.config/cc-daily-usage/`, old shim), then `cc-spend statusline` | `~/.config/cc-spend/` holds the old accounts; no "replace" prompt; hooks and `subagentStatusLine` run `bin/cc-spend.js`                                    | `src/config.spec.ts`                                           |
+| P17 | Max, two sessions; work in one for 10+ min, then look at the idle one                                | both lines show the same 5h % (the higher one) within 30 s of the refresher's reading                                                                      | `src/statusline.spec.ts`, manual                               |
 
 ## Q. Live meters, burn-up and CLI gaps (2026-10-18)
 

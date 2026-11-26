@@ -159,6 +159,8 @@ Claude Code cuts a line that does not fit with `…`; more lines is the fix.
 7. `🔥`/`❄` prompt-cache forecast, color fading with the TTL (see `docs/prompt-cache.md`).
 8. Pro/Max: `⏱ 5h/7d` (hook, else the newer of cache and API; a stale API
    reading only when there is no hook snapshot; placeholder `—/5h —/7d`).
+   Within one window (same reset) the higher % wins: a session's own lagging
+   copy never lowers the shared snapshot, and a fresh API reading raises it.
    A dollar-metered window adds `($used/$limit)`; Opus and Sonnet weekly
    windows add `NN%/7d-opus`, `NN%/7d-sonnet` when the API sends them; a per-model
    weekly window in the API's `limits[]` (e.g. Fable) always adds `NN%/7d-fable`.

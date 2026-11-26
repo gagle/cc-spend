@@ -80,12 +80,30 @@ export function mergeRateLimitWindow(
   }
   const pct = incoming.used_percentage ?? null;
   if (incoming.resets_at !== undefined) {
-    return { pct, resetsAt: incoming.resets_at };
+    return {
+      pct: higherInWindow(pct, incoming.resets_at, prevPct, prevResetsAt),
+      resetsAt: incoming.resets_at,
+    };
   }
   if (pct !== null && pct >= 100) {
     return { pct, resetsAt: prevResetsAt ?? null };
   }
   return { pct, resetsAt: null };
+}
+
+/**
+ * Within one window (same reset time) the used % only goes up, so the higher reading is the newer one.
+ * Each session's Claude Code holds its own copy, and a session lags behind usage from the others.
+ * ponytail: assumes Anthropic never lowers % inside a window; a correction downward shows after the reset.
+ */
+function higherInWindow(
+  pct: number | null,
+  resetsAt: number | null,
+  otherPct: number | null | undefined,
+  otherResetsAt: number | null | undefined,
+): number | null {
+  if (resetsAt === null || otherResetsAt !== resetsAt || otherPct == null) return pct;
+  return pct === null ? otherPct : Math.max(pct, otherPct);
 }
 
 /** A window whose reset time has passed no longer describes current usage (Claude Code drops it too). */
@@ -99,9 +117,9 @@ function liveWindow(
 }
 
 /**
- * Which 5h/7d reading to show: this payload's own `rate_limits` when Claude Code sent them (freshest —
- * straight from the last model response), otherwise whichever is newer of the last hook snapshot and the
- * last `/api/oauth/usage` reading. The API reading is what fixes a new session's stale ⏱: Claude Code only
+ * Which 5h/7d reading to show: the hook snapshot when this payload carried `rate_limits`, otherwise
+ * whichever is newer of the last hook snapshot and the last `/api/oauth/usage` reading. A fresh API
+ * reading of the same window raises a lower hook %: a session's own copy lags usage from other sessions. The API reading is what fixes a new session's stale ⏱: Claude Code only
  * learns the windows from a model response, but the refresher fetches them without spending a token.
  */
 export function resolveRateLimits(
@@ -138,8 +156,28 @@ export function resolveRateLimits(
       source: "none",
     };
   }
-  const five = liveWindow(cached.fiveHourPct, cached.fiveHourResetsAt, nowSec);
-  const seven = liveWindow(cached.sevenDayPct, cached.sevenDayResetsAt, nowSec);
+  // A fresh API reading of the same window still raises a lagging hook or cache value.
+  const fresh = api !== null && api.stale !== true ? api : null;
+  const five = liveWindow(
+    higherInWindow(
+      cached.fiveHourPct,
+      cached.fiveHourResetsAt,
+      fresh?.fiveHour?.pct,
+      fresh?.fiveHour?.resetsAt,
+    ),
+    cached.fiveHourResetsAt,
+    nowSec,
+  );
+  const seven = liveWindow(
+    higherInWindow(
+      cached.sevenDayPct,
+      cached.sevenDayResetsAt,
+      fresh?.sevenDay?.pct,
+      fresh?.sevenDay?.resetsAt,
+    ),
+    cached.sevenDayResetsAt,
+    nowSec,
+  );
   return {
     fiveHourPct: five.pct,
     sevenDayPct: seven.pct,
