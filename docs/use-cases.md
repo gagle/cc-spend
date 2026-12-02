@@ -115,6 +115,13 @@ snapshot of the working copy and saves every metric; apply a change, run it agai
 `bench compare <name>` prints medians, Δ, tools, $ by skill, what changed and the verdict (`consumes
 less`, `consumes more`, `no clear change`). See `docs/bench.md`.
 
+## `cc-spend repeats`
+
+`repeats [period]` lists the tool calls the model repeated (the same call, or a Bash command of the same shape)
+with count, estimated $ and the inputs that change. Each one is a script to write. `--session <id>` (can be
+repeated) and `--since <ISO>` scope it to one `/spec` task; `--project <path>` to one repo; `--json` for
+`spec-tool.mjs repeats`. Read-only. See `docs/repeats.md`.
+
 ## `cc-spend record`
 
 How you're doing: each habit against its target, last week and your start (the

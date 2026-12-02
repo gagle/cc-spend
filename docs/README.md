@@ -2,8 +2,7 @@
 
 Read this folder before the source — it is kept current by the drift gate
 (`scripts/doc-drift.mjs`) and is cheaper than re-deriving behavior from `src/`.
-`cc-spend` is a zero-dependency CLI + statusline + terminal calendar that
-keeps Claude Code spend predictable.
+`cc-spend` is a zero-dependency CLI + statusline + terminal calendar. One goal: cut the AI cost of whoever uses it. Tracking and prediction serve that goal; judge every feature by the tokens and $ it saves.
 
 | Doc                                                          | Read it for                                                                                      | Keywords                               |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | -------------------------------------- |
@@ -20,6 +19,7 @@ keeps Claude Code spend predictable.
 | [live.md](./live.md)                                         | `live` meters, the advisor (scorecard, do now), `report --session` burn-up                       | real time, advisor, sparkline          |
 | [use-cases.md](./use-cases.md)                               | each operation end-to-end, calendar keys, statusline segments                                    | init, calendar, segments               |
 | [performance.md](./performance.md)                           | measured timings and what keeps the hot paths fast                                               | latency, startup                       |
+| [repeats.md](./repeats.md)                                   | `repeats`: repeated tool calls → script candidates, templates, $ split                           | repeats, script, template              |
 | [spec-skill.md](./spec-skill.md)                             | the `/spec` skill cc-spend ships: assets, install/update, spec folders                           | skill, spec, SPEC_HOME                 |
 | [testing-and-verification.md](./testing-and-verification.md) | coverage policy, commands, test layout, docs gate, CI                                            | vitest, e2e, CI                        |
 

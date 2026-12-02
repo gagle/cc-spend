@@ -11,6 +11,7 @@ import type * as InsightsModule from "./insights.js";
 import type * as LiveModule from "./live-tui.js";
 import type { RecordsFile } from "./record.js";
 import type * as RecordStoreModule from "./record-store.js";
+import type * as RepeatsModule from "./repeats.js";
 import type * as ReportModule from "./report.js";
 import type * as SkillInstallModule from "./skill-install.js";
 import type * as SharedModule from "./statusline-shared.js";
@@ -57,6 +58,12 @@ const compareBenchMock = vi.fn();
 vi.mock("./bench-run.js", () => ({
   runBench: (...args: Array<unknown>) => runBenchMock(...args) as unknown,
   compareBench: (...args: Array<unknown>) => compareBenchMock(...args) as unknown,
+}));
+
+const repeatsOutputMock = vi.fn();
+vi.mock("./repeats.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof RepeatsModule>()),
+  repeatsOutput: (...args: Array<unknown>) => repeatsOutputMock(...args) as unknown,
 }));
 
 const catchUpMock = vi.fn().mockReturnValue(true);
@@ -491,6 +498,21 @@ describe("bench", () => {
     expect(await runCli(["bench", "compare", "spec"])).toBe(0);
     expect(log).toHaveBeenCalledWith("table");
     await expect(runCli(["bench", "walk"])).rejects.toThrow("bench needs run or compare");
+  });
+});
+
+describe("repeats", () => {
+  it("prints what repeatsOutput returns for the parsed args; bad args throw", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    repeatsOutputMock.mockReturnValue("groups");
+    const { runCli } = await fresh();
+    expect(await runCli(["repeats", "--session", "ab", "--json"])).toBe(0);
+    expect(repeatsOutputMock).toHaveBeenCalledWith(
+      expect.objectContaining({ sessions: ["ab"], json: true }),
+      expect.any(Date),
+    );
+    expect(log).toHaveBeenCalledWith("groups");
+    await expect(runCli(["repeats", "--min", "1"])).rejects.toThrow("--min needs");
   });
 });
 

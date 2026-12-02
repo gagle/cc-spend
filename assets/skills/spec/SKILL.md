@@ -1,7 +1,7 @@
 ---
 name: spec
 description: Start a new change. Investigate read-only, then create a spec folder in ~/.claude/specs or $SPEC_HOME (main.md, context.md, tasks.md, one frozen file per task) and print the path of main.md. Stops after planning. Work continues from main.md, not from this skill.
-argument-hint: "<full change request text>"
+argument-hint: "[--repeats] <full change request text>"
 disable-model-invocation: true
 ---
 
@@ -12,6 +12,13 @@ disable-model-invocation: true
 `/spec` only starts a change. It plans and stops. Execution happens later in any session that is pointed at `main.md`.
 
 If the argument is a path to an existing `main.md`: do not create anything. Read that file and follow its protocol.
+
+Repeated operations (opt-in): the argument starts with `--repeats`, or the user asks in words to capture repeated or
+similar operations. Then the spec records, after each task, the tool calls the model repeated (same call, or same shape
+with other paths, numbers, strings) as proposals for deterministic scripts: a script runs without the model, so the
+next run costs no tokens. Planning: add `Repeats: on («<user's words>»)` to context.md Rules, and after `new` run
+`node __SKILL_DIR__/spec-tool.mjs --spec <folder> repeats --project <repo>` once per repo (last 30 days →
+`automations/repo.md`); a candidate that would cut a task's turns becomes a task of this spec. Off by default.
 
 Planning sets the cost of every later task, so it needs `opus` or `fable` (`fable` costs about 2× per token: plan on it only when the session already runs it). On any other model, stop before any work and ask the user to switch (or to reply "go on" for a small request). Tasks run on `opus` or `sonnet` only.
 
@@ -32,6 +39,8 @@ Planning sets the cost of every later task, so it needs `opus` or `fable` (`fabl
     T01.md          one file per task with context checkpoints, one section per checkpoint
   notes/
     T01-<topic>.md  research too long for one context.md line (code map, call flow); opened by name only
+  automations/
+    T01.md          only with `Repeats: on`: repeated tool calls of the task → script proposals; repo.md for the repo
   .git/          local history, one commit per task, never pushed
 ```
 
@@ -50,6 +59,7 @@ never overwrites (adds `-2`), runs `git init` and prints the absolute path. Neve
 | `tasks/T<nn>-*.md` | the exact context and instructions for one turn | created before the turn | Frozen once its status leaves `TODO`. Never holds status, model or result. |
 | `checkpoints/T<nn>.md` | one section `## Checkpoint <k> (<date>)` per pause: steps done with evidence, step in progress, steps left, next command, WIP SHAs, knowledge index | the turn that hits the context limit or a usage limit | `k` counts from 1 per task. The newest section is the resume point. A section is never edited after a later one exists. |
 | `notes/T<nn>-<topic>.md` | what was read and learned, when one `F` line is too short: per file the symbols, signatures, constants, data/control flow that matter | the turn that learns it (always before a checkpoint) | Facts, not history. Named in a checkpoint `Knowledge:` line; opened only when the next step needs it. Amend with a dated line. |
+| `automations/T<nn>.md` | repeated tool calls of one task, one section per session: count, est. $, template, inputs | `spec-tool.mjs repeats T<nn>` only (with `Repeats: on`) | Never hand-edited. Read only to offer or plan a script. |
 | `decisions/P<nn>-*.md` | one pending decision: evidence, analysis done, to investigate, options, recommendation, final decision | the turn that finds it, the turn that decides it | Written when found (protocol step 8). Status lives in the file. A decision a pending task needs gets an `opus` decide task placed in that task's `Needs`. |
 
 Task ids are monotonic (`T01`, `T02`...). Never renumber, never reuse. Order comes from `Needs`.
@@ -135,6 +145,8 @@ still runs protocol step 1: if the named task is no longer the right one, step 1
 ## Tools (in this skill folder; `--help` lists every option)
 
 - `context-check.mjs` (`--self-test`, `--mark`): context size, usage limits and checkpoint state (exit 0/2/3/4).
+- `spec-tool.mjs repeats T<nn>` (`Repeats: on`): asks `cc-spend repeats` for the calls of this session since the task's
+  `DOING` (`status` logs it) and appends script proposals to `automations/T<nn>.md`; prints one `Repeats:` line.
 - `spec-tool.mjs` (`--self-test`): the spec folder (`new "words"`) and the bookkeeping edits of steps 5a-9.
   `next F|D|Q|R|V|X|A|U|T|P` (next free id), `add <Section> "text"`
   (context.md entry with the next id and date; `Read first`, `Rules`, `Repos and state` need `--id`), `state "text"` (main.md Current state), `log "text"` (log.md),
@@ -246,6 +258,7 @@ Do not spawn subagents. Run one task at a time.
      file or search is read twice. `Next command:` = the next search to run or the first edit to make.
    - Save knowledge as in step 6 (context.md, then main.md Current state `Paused at T<nn> step <s>, checkpoint
      checkpoints/T<nn>.md § <k>` and one log.md line). tasks.md: status stays `DOING`, Evidence `checkpoint <k>: <steps done>`.
+   - Rules has `Repeats: on` → run `spec-tool.mjs repeats T<nn>` (this session's calls).
    - Step 9 commit with message `T<nn> checkpoint <k>`.
    - Resume check: run `spec-tool.mjs verify T<nn>`. Then read only main.md, the task file and the newest checkpoint
      section as a fresh session would: if the next command or a needed fact is not there, add it to the checkpoint
@@ -255,6 +268,7 @@ Do not spawn subagents. Run one task at a time.
 6. Before the final message, update in this order (a kill between writes must not lose knowledge):
    - context.md: new facts, decisions, tried, avoid, risks (new ids, dated; amend with a dated line).
    - main.md: Current state; log.md: one line (append-only, not read each turn).
+   - Rules has `Repeats: on` → run `spec-tool.mjs repeats T<nn>`; keep its `Repeats:` line for the final message.
    - tasks.md last: status and evidence of this task. `DONE` means everything above is saved. Move the rows that are
      `DONE`, `SKIPPED` or `SUPERSEDED` to tasks-done.md (same columns), so tasks.md holds only open work.
 7. New work found (blocker, missed case): add new task files with the next ids and rows in tasks.md. Rewrite a task
@@ -288,6 +302,9 @@ Do not spawn subagents. Run one task at a time.
 The next session reads the spec files, not this message. Write only what the user must know or do:
 - one line per task run this turn: `T<nn> <status>` + the proof in a few words (SHA, gate result);
 - one line per thing that waits on the user (a GATE, an open decision that blocks a task, a model switch);
+- `Repeats: on` and candidates found: the `Repeats:` line, then ask which to turn into scripts. Accepted → new
+  `opus` task (step 7): script in the repo (stdlib, inputs, stdout, exit code, self-test), named in the repo's
+  CLAUDE.md «Tools» line or a new skill, so later tasks and specs call it instead of repeating the calls;
 - an MR line only when an MR was opened or changed (URL);
 - the resume line, last.
 No recap, no file list, no explanation of the protocol, no "next steps" prose. Nothing to report: only the resume line.
@@ -318,4 +335,5 @@ Follow <absolute path>/main.md: T<nn> <model> (<absolute path>/tasks/T<nn>-<slug
 - Every open choice is a `decisions/P<nn>-*.md` file. A decision a task needs has its decide task in that task's `Needs`.
 - Each task file is self-contained: a session that reads only `main.md` and that file can do the task.
 - Paths are absolute, SHAs and dates filled, no secrets.
+- Repeats requested → context.md Rules has `Repeats: on («…»)` and `automations/repo.md` exists for each repo.
 - Spec files are caveman ultra (see Writing style); exact literals intact. Prose follows the user's style rules (no em dash where forbidden).

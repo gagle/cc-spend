@@ -38,6 +38,10 @@ Operations:
                     -- <claude args>
   bench compare <name> [<a> <b>]
                     Did the change consume less? Medians, Δ, what changed, verdict. --json
+  repeats [period]  Tool calls the model repeated (same or same shape): count, est. $, the inputs that
+                    change. Each is a script to write, so the next run costs no tokens. Period as in
+                    report (default week). --session <id> (repeat; no day filter), --since <ISO>,
+                    --project <path>, --min <N> (2), --json
 
 Flags:
   -h, --help        Print this help and exit
@@ -466,6 +470,13 @@ async function dispatch(argv: ReadonlyArray<string>): Promise<number> {
     return run.runBench(args, process.cwd(), (line) => {
       console.error(line);
     });
+  }
+  if (operationArg === "repeats") {
+    const repeats = await import("./repeats.js");
+    const args = repeats.parseRepeatsArgs(rest);
+    if (typeof args === "string") throw new Error(`${args}\nUse --help for help.`);
+    console.log(repeats.repeatsOutput(args, new Date()));
+    return 0;
   }
   if (operationArg === "live") {
     const live = await import("./live-tui.js");

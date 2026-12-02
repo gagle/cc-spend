@@ -2,7 +2,7 @@
 // cc-spend:managed v__CC_SPEND_VERSION__
 // Bookkeeping for a /spec folder (Node stdlib only). Replaces the hand-written edits of protocol steps 5a, 6, 7, 8, 9.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -38,6 +38,10 @@ const HELP = `spec-tool.mjs [--spec DIR] <command>
   resume                               the exact last line of every turn: main.md, next task, model, task file
                                        (or the open tasks that wait, when none can run)
   verify T40                           after a checkpoint: can a fresh session resume from it? Exit 1 lists gaps
+  repeats T40 [--session ID]           (Repeats: on) tool calls repeated since T40 went DOING in this session
+                                       ($CLAUDE_CODE_SESSION_ID): append script proposals to automations/T40.md
+  repeats --project DIR                (Repeats: on, planning) the repo's repeated calls of the last 30 days
+                                       → automations/repo.md
   --self-test
 
 DIR defaults to $SPEC_DIR, else the nearest folder upward from the cwd that holds main.md and tasks.md.
@@ -221,6 +225,8 @@ export function status(spec, tid, st, evidence) {
     lines[i] = row;
   }
   writeFileSync(tasksFile, lines.join("\n"));
+  // `repeats` reads the newest of these: when this task started in this session
+  if (st.split(/\s+/)[0] === "DOING") log(spec, `${tid} DOING since ${new Date().toISOString()}`);
 }
 
 export function task(spec, tid, title, model, needs, before, st = "TODO") {
@@ -310,6 +316,80 @@ export function commit(spec, message) {
 
 /** The line a fresh session needs: main.md, the task to run (DOING first, else the first TODO/GATE whose Needs are
  * closed), its model and file. Absolute paths. */
+// `cc-spend init` writes the absolute path of its bin here (see context-check.mjs).
+const CC_SPEND_BIN = "__CC_SPEND_BIN__";
+const ccSpend = (args) => {
+  const [cmd, pre] = CC_SPEND_BIN.startsWith("__")
+    ? ["cc-spend", []]
+    : [process.execPath, [CC_SPEND_BIN]];
+  return execFileSync(cmd, [...pre, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+};
+
+/** The newest `T40 DOING since <ISO>` of log.md, or null. */
+export function doingSince(spec, tid) {
+  const re = new RegExp(`\\b${escapeRe(tid)} DOING since (\\S+)`);
+  const found = rows(path.join(spec, "log.md"))
+    .map((l) => re.exec(l)?.[1])
+    .filter(Boolean);
+  return found.at(-1) ?? null;
+}
+
+const code = (t) => (t.includes("`") ? `\`\` ${t} \`\`` : `\`${t}\``);
+const usd = (n) => `$${n.toFixed(2)}`;
+const groupsUsd = (report) => report.groups.reduce((n, g) => n + g.usd, 0);
+
+/** One automations/*.md section from `cc-spend repeats --json`: one line per repeated call, a script to write. */
+export function repeatsSection(heading, report) {
+  const title = `## ${heading} (${today()})`;
+  if (!report.groups.length) return `${title}\nNothing repeats (${report.calls} calls).\n`;
+  const repeated = report.groups.reduce((n, g) => n + g.count, 0);
+  const lines = [
+    title,
+    `${repeated} of ${report.calls} calls repeat in ${report.groups.length} groups, est. ${usd(groupsUsd(report))} of ${usd(report.usd)}`,
+  ];
+  for (const g of report.groups) {
+    const inputs = g.slots.map((x) => `<${x.kind}>: ${x.values.join(", ")}`).join("; ");
+    lines.push(
+      `- ${g.count}× ${usd(g.usd)} ${g.tool} ${code(g.template)}${inputs ? ` · inputs ${inputs}` : " · same call"}${g.variants > 1 ? ` · e.g. ${code(g.example)}` : ""}`,
+    );
+  }
+  lines.push(
+    "Proposal per line: deterministic script (stdlib, inputs = slots, stdout = only what the model needed from the call, exit ≠ 0 on error, self-test), named in the repo's CLAUDE.md «Tools» line or a skill. Accepted → new task (protocol step 7).",
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+/** Asks cc-spend for the repeated calls of one task (or of the repo), appends the proposals, returns one line. */
+export function repeats(spec, tid, { session, project, run = ccSpend } = {}) {
+  let args;
+  let heading;
+  let name;
+  if (project) {
+    const dir = path.resolve(project);
+    args = ["repeats", "30d", "--project", dir, "--json"];
+    heading = `Repo ${dir} · last 30 days`;
+    name = "repo";
+  } else {
+    if (!tid) throw new SpecError("repeats: give T<nn> or --project DIR");
+    if (!session)
+      throw new SpecError("repeats: no session id (CLAUDE_CODE_SESSION_ID or --session)");
+    const since = doingSince(spec, tid);
+    if (!since) throw new SpecError(`repeats: no «${tid} DOING since» line in log.md`);
+    args = ["repeats", "--session", session, "--since", since, "--json"];
+    heading = `${tid} · session ${session.slice(0, 8)} · since ${since}`;
+    name = tid;
+  }
+  const report = JSON.parse(run(args));
+  mkdirSync(path.join(spec, "automations"), { recursive: true });
+  const rel = `automations/${name}.md`;
+  const file = path.join(spec, rel);
+  if (!existsSync(file)) writeFileSync(file, `# Repeated operations: ${name}\n`);
+  appendFileSync(file, `\n${repeatsSection(heading, report)}`);
+  return report.groups.length
+    ? `Repeats: ${report.groups.length} script candidates, est. ${usd(groupsUsd(report))} → ${rel}`
+    : "Repeats: none";
+}
+
 export function resume(spec) {
   const dir = path.resolve(spec);
   const open = rows(path.join(dir, "tasks.md"))
@@ -602,6 +682,65 @@ function selfTest() {
       text: "- F7 (d) src/x.ts `run` reads y\n  detail line",
       missing: ["F99"],
     });
+
+    // Repeats: DOING logs its start, `repeats` asks cc-spend for the calls since then.
+    status(s, "T05", "DOING", "");
+    const since = doingSince(s, "T05");
+    assert.ok(since && !Number.isNaN(Date.parse(since)), r("log.md"));
+    assert.equal(doingSince(s, "T55"), null);
+    const asked = [];
+    const report = {
+      calls: 9,
+      usd: 2,
+      groups: [
+        {
+          tool: "Bash",
+          template: "pnpm vitest run <path>",
+          count: 3,
+          variants: 2,
+          usd: 0.5,
+          slots: [{ kind: "path", values: ["a.ts", "b.ts"] }],
+          example: "pnpm vitest run a.ts",
+        },
+        {
+          tool: "Read",
+          template: "{`x`}",
+          count: 2,
+          variants: 1,
+          usd: 0.25,
+          slots: [],
+          example: "",
+        },
+      ],
+    };
+    const fake = (args) => (asked.push(args), JSON.stringify(report));
+    assert.equal(
+      repeats(s, "T05", { session: "abcdef123456", run: fake }),
+      "Repeats: 2 script candidates, est. $0.75 → automations/T05.md",
+    );
+    assert.deepEqual(asked[0], [
+      "repeats",
+      "--session",
+      "abcdef123456",
+      "--since",
+      since,
+      "--json",
+    ]);
+    const auto = r(path.join("automations", "T05.md"));
+    assert.ok(auto.includes("5 of 9 calls repeat in 2 groups, est. $0.75 of $2.00"), auto);
+    assert.ok(
+      auto.includes(
+        "- 3× $0.50 Bash `pnpm vitest run <path>` · inputs <path>: a.ts, b.ts · e.g. `pnpm vitest run a.ts`",
+      ),
+      auto,
+    );
+    assert.ok(auto.includes("- 2× $0.25 Read `` {`x`} `` · same call"), auto);
+    const none = () => JSON.stringify({ calls: 1, usd: 0, groups: [] });
+    assert.equal(repeats(s, null, { project: repo, run: none }), "Repeats: none");
+    assert.ok(r(path.join("automations", "repo.md")).includes("Nothing repeats (1 calls)."));
+    assert.throws(() => repeats(s, "T05", { run: fake }), /no session id/);
+    assert.throws(() => repeats(s, "T55", { session: "x", run: fake }), /no «T55 DOING since»/);
+    assert.throws(() => repeats(s, undefined, { session: "x", run: fake }), /give T<nn>/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -621,6 +760,8 @@ function main(argv) {
       needs: { type: "string", default: "-" },
       before: { type: "string" },
       status: { type: "string", default: "TODO" },
+      session: { type: "string" },
+      project: { type: "string" },
     },
   });
   if (o["self-test"]) return selfTest();
@@ -676,6 +817,13 @@ function main(argv) {
       process.exitCode = gaps.length ? 1 : 0;
       return;
     }
+    case "repeats":
+      return console.log(
+        repeats(s, a, {
+          session: o.session ?? process.env.CLAUDE_CODE_SESSION_ID,
+          project: o.project,
+        }),
+      );
     default:
       throw new SpecError(`unknown command: ${cmd} (see --help)`);
   }

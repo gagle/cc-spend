@@ -367,6 +367,14 @@ payload() { printf '%s' "$1" | HOME=$SANDBOX node /path/to/cc-spend/bin/cc-spend
 | U4  | `ccs bench run t --label d --prompt x` outside a git repo                                                                    | error naming `--in-place`; with `--in-place` it runs in the folder                                                                                               | `src/bench-run.spec.ts`         |
 | U5  | a week with Explore subagents on Opus; `ccs insights`                                                                        | R1 fix names `CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`; after setting both, `ccs bench` shows `claude-sonnet-5-5` in the subagent $ | `src/rules.spec.ts`, manual     |
 
+## V. Repeats (2026-11-28)
+
+| ID  | Steps                                                   | Expected                                                                                                                                                        | Covered by                          |
+| --- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| V1  | `ccs repeats week --project .` in a repo used this week | header with calls and $; groups sorted by `est.$`; a Bash group shows `<path>` / `<n>` slots with their values                                                  | `src/repeats.spec.ts`, manual       |
+| V2  | `ccs repeats --session <id> --since <ISO> --json`       | one JSON document; `range` null; only calls at or after `since`                                                                                                 | `src/repeats.spec.ts`               |
+| V3  | `/spec --repeats <request>`; run one task               | context.md Rules has `Repeats: on`; `automations/repo.md` exists; after the task `automations/T01.md` has a section and the final message has a `Repeats:` line | `spec-tool.mjs --self-test`, manual |
+
 ## Consequences
 
 The plan is a release gate. A new feature adds rows here in the same change;

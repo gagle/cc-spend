@@ -23,7 +23,15 @@ own, under `~/.config/cc-spend/`.
 `~/.claude/specs/` and stops; every later session goes on from its main.md
 after `/clear`, so long work does not re-read a huge context on each turn.
 
+Add `--repeats` (`/spec --repeats <request>`) and after each task the spec
+lists the tool calls the model repeated, as scripts to write: work a script
+does costs no tokens the next time.
+
 Zero runtime dependencies. No server, no analytics, no message text stored.
+
+**One goal: lower your AI bill.** Every part of cc-spend exists to cut the
+tokens and $ you spend: seeing the cost, the tips, the record, the bench and
+the `/spec` skill all serve that goal.
 
 ## Pro / Max: your real limits, before you hit them
 
@@ -74,6 +82,9 @@ grid, one grid row per statusline line, and watch the preview change.
    $ and the exact fix.
 3. **Check.** `cc-spend record` scores your habits week by week against
    your own baseline.
+4. **Automate.** `cc-spend repeats` lists the tool calls the model made
+   again and again (same call, or same shape with other inputs), with their
+   $. Turn each one into a script and the model stops paying for it.
 
 `record` needs no start or stop. The first week starts by itself, and the 7
 days before it become your start. It scores how you work, not how much: a
@@ -124,6 +135,7 @@ cc-spend insights     # what to change to spend less, with $ and the fix
 cc-spend record       # how you're doing: habits vs target, last week and your start (--all, --month, --days N)
 cc-spend report       # where the $ went: trend, $ per day, bars by model, project, … (--by, --session <id>)
 cc-spend live         # live view of every open session (Tab: details, q: quit)
+cc-spend repeats      # tool calls the model repeated: candidates for scripts (--session, --project, --json)
 cc-spend calendar     # work days, daily max, history (Team/Enterprise)
 cc-spend settings     # choose and order the statusline parts
 cc-spend doctor       # check Node, Claude Code, the statusline, hooks, the /spec skill, files (--json)

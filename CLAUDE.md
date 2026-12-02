@@ -10,6 +10,10 @@
 
 Claude Code spend/usage tracker: CLI + statusline + terminal calendar. Zero runtime dependencies.
 
+**One goal: cut the AI cost of whoever uses it.** Every feature, doc and change is judged by how much it lowers
+their tokens and $ (fewer turns, less context, cheaper model, work moved to deterministic scripts). Seeing the
+spend serves that goal; it is not the goal. A change that does not lower cost needs a reason.
+
 ## Load on demand
 
 See `.claude/references/index.md` for pointers into `docs/` — load only the file relevant to the current task.

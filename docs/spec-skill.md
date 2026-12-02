@@ -7,11 +7,11 @@ later session continues from the folder's main.md after `/clear`. The skill's ow
 
 ## Files
 
-| Asset                                  | Installed as                              | Role                                                                                                                                               |
-| -------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assets/skills/spec/SKILL.md`          | `~/.claude/skills/spec/SKILL.md`          | the skill: planning procedure, file contracts, the protocol copied into every main.md                                                              |
-| `assets/skills/spec/spec-tool.mjs`     | `~/.claude/skills/spec/spec-tool.mjs`     | spec folder bookkeeping: `new`, `next`, `add`, `state`, `log`, `status`, `task`, `checkpoint`, `show`, `commit`, `resume`, `verify`, `--self-test` |
-| `assets/skills/spec/context-check.mjs` | `~/.claude/skills/spec/context-check.mjs` | context size, usage limits and checkpoint verdict from `cc-spend live --json --session <id>` (transcript fallback), exit 0/2/3/4                   |
+| Asset                                  | Installed as                              | Role                                                                                                                                                          |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assets/skills/spec/SKILL.md`          | `~/.claude/skills/spec/SKILL.md`          | the skill: planning procedure, file contracts, the protocol copied into every main.md                                                                         |
+| `assets/skills/spec/spec-tool.mjs`     | `~/.claude/skills/spec/spec-tool.mjs`     | spec folder bookkeeping: `new`, `next`, `add`, `state`, `log`, `status`, `task`, `checkpoint`, `show`, `commit`, `resume`, `verify`, `repeats`, `--self-test` |
+| `assets/skills/spec/context-check.mjs` | `~/.claude/skills/spec/context-check.mjs` | context size, usage limits and checkpoint verdict from `cc-spend live --json --session <id>` (transcript fallback), exit 0/2/3/4                              |
 
 Both scripts are Node stdlib only (cc-spend already requires Node, Python is not on every Windows machine).
 `SKILL.md` is excluded from prettier (`.prettierignore`): padded tables would cost tokens on every `/spec`.
@@ -68,6 +68,23 @@ Each such hit (window + its reset time, or the local month) fires once across se
   context.md and every `notes/…` file in it exists in the spec folder. `show <ids>` prints only those
   context.md entries (with their indented lines), exit 1 when one is missing: a resumed session loads what it
   learned without re-reading code or context.md whole.
+
+## Repeated operations (opt-in)
+
+`/spec --repeats <request>` (or the request in words) writes `Repeats: on («…»)` to context.md Rules. The
+protocol copied into main.md is the same for every spec; its steps 5a and 6 run `spec-tool.mjs repeats T<nn>` only
+when that rule is there.
+
+- `status T<nn> DOING` appends `T<nn> DOING since <ISO>` to log.md (always, also when repeats are off).
+- `repeats T<nn>` takes the newest such line and the session id (`--session`, else `$CLAUDE_CODE_SESSION_ID`). It
+  runs `cc-spend repeats --session <id> --since <ISO> --json` with the stamped bin (`__CC_SPEND_BIN__`, as in
+  `context-check.mjs`). It appends one section to `automations/T<nn>.md` and prints
+  `Repeats: <n> script candidates, est. $<x> → automations/T<nn>.md` or `Repeats: none`.
+- `repeats --project <dir>` (planning, once per repo) does the same over the last 30 days → `automations/repo.md`.
+- The final message offers the candidates. An accepted one becomes an `opus` task. The task writes the script in
+  the repo and names it in the repo's CLAUDE.md «Tools» line or a skill, so later tasks and specs use it.
+
+Grouping and the $ estimate: `docs/repeats.md`.
 
 ## Tests
 
