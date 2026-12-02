@@ -12,11 +12,27 @@ the next run costs no tokens. Code: `src/repeats.ts`. The `/spec` opt-in that ca
   no day filter unless a period is given.
 - `--session` can be repeated (id or id prefix, `sessionFiles` in `src/session-report.ts`). The subagent
   transcripts of the session are included.
-- `--since`: only calls at or after this time (the `/spec` task start). `--project`: only calls whose `cwd` is in
-  this folder. `--min`: the smallest count that is a repeat (default 2).
+- `--since`: only calls at or after this time (the `/spec` task start). `--project`: only calls whose repo (else
+  folder) is in this folder (see How calls are located). `--min`: the smallest count that is a repeat (default 2).
 
 Without `--session`, it skips the transcripts last written before the first day of the period (file mtime). It does
 not use the transcript index: the index keeps no tool input.
+
+## How calls are located (`callDir`, `repoOf`)
+
+A transcript line's `cwd` is the session shell's folder, and `cd` carries over, so a call often acts on another repo.
+Each call gets the folder it acts on (`dir`) and its git repo (`repo`):
+
+- Bash: start at `cwd`; the command is split on `&&`, `;` and `||`. `cd <p>` moves the folder (relative → joined,
+  `~` → home, no argument → home). `git -C <p>`, `pnpm -C|--dir <p>` and `npm --prefix <p>` name the folder of that
+  part. The last `cd` or flag wins.
+- File tools: the folder of `file_path` or `notebook_path`, or `path` itself (relative → joined to `cwd`).
+- Anything else: `cwd`.
+- `repo`: the nearest folder at or above `dir` holding `.git` (a folder, or a file in a worktree), cached per folder;
+  none → null.
+
+Limits (ponytail): no subshell, `pushd`, quoted blanks or `$VAR` (a path with `$` or a backtick keeps the folder as
+is). The repo is read from disk at scan time: a repo moved or deleted since reads as null.
 
 ## How calls are grouped (`templateOf`)
 
@@ -52,10 +68,11 @@ compaction: that is not counted (ponytail: needs a compaction model), so `est.$`
 ## Output
 
 Text: one line per group (count, `est.$`, tool, template), one indented line per input slot with up to 5 values
-(each cut to 60 characters), at most 15 groups. Then «Repeated sequences»: one line per sequence (count, `est.$`,
+(each cut to 60 characters), then `repo <path>` when the group's calls act in one repo that is not `--project`, or
+`repos <path> (n), …` when they act in several (`no repo` for null), at most 15 groups. Then «Repeated sequences»: one line per sequence (count, `est.$`,
 steps joined by `→`, each template cut to 60 characters), at most 10. `--json`: `{ range, sessions, since,
 project, min, calls, usd, groups[], sequences[] }`. Each group has `tool`, `template`, `count`, `variants` (distinct
-exact inputs), `sessions`, `usd`, `resultUsd`, `slots[] { kind, values }` and `example`. Each sequence has
+exact inputs), `sessions`, `usd`, `resultUsd`, `slots[] { kind, values }`, `example` and `repos[] { repo, count }` (most calls first). Each sequence has
 `steps[] { tool, template }`, `count` and `usd`.
 
 ## Tests

@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { localDateKey } from "./clock.js";
@@ -16,7 +17,9 @@ export interface ToolCall {
   readonly input: string; // the command for Bash, else the input as stable JSON
   readonly sessionId: string;
   readonly timestamp: string; // ISO
-  readonly cwd: string;
+  readonly cwd: string; // the session shell's folder when the call was made
+  readonly dir: string; // the folder the call acts on (`callDir`)
+  readonly repo: string | null; // the git repo holding `dir` (`repoOf`)
   readonly turnKey: string; // the response that made it (its $ is shared by its calls)
 }
 
@@ -41,6 +44,7 @@ export interface RepeatGroup {
     readonly values: ReadonlyArray<string>;
   }>;
   readonly example: string;
+  readonly repos: ReadonlyArray<{ readonly repo: string | null; readonly count: number }>; // most calls first
 }
 
 /** Calls made one after the other again and again (in one transcript): one script for the whole routine. */
@@ -101,6 +105,68 @@ const stableJson = (value: unknown): string =>
       : inner,
   );
 
+// a Map, not an object: a command named `constructor` must not find Object.prototype
+const DIR_FLAGS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  ["git", ["-C"]],
+  ["pnpm", ["-C", "--dir"]],
+  ["npm", ["--prefix"]],
+]);
+
+/** The folder a call acts on (D14). Bash: from `cwd`, each `cd <p>` moves it and `git -C`, `pnpm -C|--dir`,
+ * `npm --prefix` name it; the last one wins. File tools: the folder of `file_path`, `notebook_path` or `path`.
+ * Else `cwd`. ponytail: split on `&&` `;` `||` and blanks, no subshell, pushd, quoted blanks or `$VAR` (kept as
+ * is); a full shell parser if misattribution shows up. */
+export function callDir(
+  tool: string,
+  input: Readonly<Record<string, unknown>>,
+  cwd: string,
+  home: string,
+): string {
+  const resolve = (from: string, raw: string): string | null => {
+    const p = raw.replace(/^(['"])(.*)\1$/, "$2");
+    if (p.includes("$") || p.includes("`")) return null;
+    if (p === "~" || p.startsWith("~/")) return path.join(home, p.slice(1));
+    return path.resolve(from, p);
+  };
+  if (tool !== "Bash") {
+    const file = input.file_path ?? input.notebook_path;
+    const target = typeof file === "string" && file !== "" ? path.dirname(file) : input.path;
+    if (typeof target !== "string" || target === "") return cwd;
+    // no cwd: a relative path has no base (path.resolve would use this process's folder)
+    return cwd === "" && !path.isAbsolute(target) ? "" : path.resolve(cwd, target);
+  }
+  if (typeof input.command !== "string" || cwd === "") return cwd;
+  let dir = cwd;
+  let acts = cwd;
+  for (const segment of input.command.split(/&&|\|\||;/)) {
+    const words = segment.trim().split(/\s+/);
+    if (words[0] === "cd") {
+      dir = words[1] === undefined ? home : (resolve(dir, words[1]) ?? dir);
+      acts = dir;
+      continue;
+    }
+    const flags = DIR_FLAGS.get(words[0] as string) ?? [];
+    const at = words.findIndex((word) => flags.includes(word));
+    const target = at > 0 ? words[at + 1] : undefined;
+    if (target !== undefined) acts = resolve(dir, target) ?? acts;
+  }
+  return acts;
+}
+
+const repoCache = new Map<string, string | null>();
+
+/** The nearest folder at or above `dir` holding `.git` (a folder, or a file in a worktree); none → null.
+ * ponytail: read from disk at scan time and memoized, so a repo moved or deleted since reads as null. */
+export function repoOf(dir: string): string | null {
+  if (dir === "") return null;
+  const cached = repoCache.get(dir);
+  if (cached !== undefined) return cached;
+  const parent = path.dirname(dir);
+  const repo = existsSync(path.join(dir, ".git")) ? dir : parent === dir ? null : repoOf(parent);
+  repoCache.set(dir, repo);
+  return repo;
+}
+
 /** The `tool_use` blocks of one transcript line; anything else → none. */
 export function parseToolCalls(line: string): ReadonlyArray<ToolCall> {
   let parsed: unknown;
@@ -118,6 +184,7 @@ export function parseToolCalls(line: string): ReadonlyArray<ToolCall> {
   return (message.content as Array<Record<string, unknown> | null>).flatMap((block) => {
     if (block?.type !== "tool_use" || typeof block.name !== "string") return [];
     const input = (block.input ?? {}) as Record<string, unknown>;
+    const dir = callDir(block.name, input, text(entry.cwd), homedir());
     return [
       {
         id: text(block.id),
@@ -129,6 +196,8 @@ export function parseToolCalls(line: string): ReadonlyArray<ToolCall> {
         sessionId: text(entry.sessionId) || "unknown",
         timestamp: text(entry.timestamp),
         cwd: text(entry.cwd),
+        dir,
+        repo: repoOf(dir),
         turnKey,
       },
     ];
@@ -138,7 +207,7 @@ export function parseToolCalls(line: string): ReadonlyArray<ToolCall> {
 export interface RepeatFilter {
   readonly since: string | null; // ISO: only calls at or after it
   readonly range: DayRange | null; // local days
-  readonly project: string | null; // absolute: only calls whose cwd is in it
+  readonly project: string | null; // absolute: only calls whose repo (else dir) is in it
 }
 
 function keep(call: ToolCall, filter: RepeatFilter): boolean {
@@ -148,8 +217,9 @@ function keep(call: ToolCall, filter: RepeatFilter): boolean {
     if (day < filter.range.from || day > filter.range.to) return false;
   }
   if (filter.project !== null) {
-    const rel = path.relative(filter.project, call.cwd);
-    if (call.cwd === "" || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+    const where = call.repo ?? call.dir;
+    const rel = path.relative(filter.project, where);
+    if (where === "" || rel.startsWith("..") || path.isAbsolute(rel)) return false;
   }
   return true;
 }
@@ -307,6 +377,7 @@ export function findRepeats(
     resultUsd: number;
     slots: Array<{ kind: SlotKind; values: Set<string> }>;
     example: string;
+    repos: Map<string | null, number>;
   }
   const groups = new Map<string, Acc>();
   for (const call of calls) {
@@ -322,8 +393,10 @@ export function findRepeats(
       resultUsd: 0,
       slots: params.map(({ kind }) => ({ kind, values: new Set<string>() })),
       example: call.input,
+      repos: new Map<string | null, number>(),
     };
     acc.count += 1;
+    acc.repos.set(call.repo, (acc.repos.get(call.repo) ?? 0) + 1);
     acc.inputs.add(call.input);
     acc.sessions.add(call.sessionId);
     acc.usd += share(call) + resultOf(call);
@@ -349,6 +422,9 @@ export function findRepeats(
           values: [...slot.values].slice(0, SLOT_VALUES).map((v) => clip(v, VALUE_CHARS)),
         })),
       example: clip(acc.example, EXAMPLE_CHARS),
+      repos: [...acc.repos]
+        .map(([repo, count]) => ({ repo, count }))
+        .sort((a, b) => b.count - a.count),
     }))
     .sort((a, b) => b.usd - a.usd || b.count - a.count || a.template.localeCompare(b.template));
   return {
@@ -471,6 +547,13 @@ export function formatRepeats(report: RepeatReport, filter: RepeatFilter): strin
     );
     for (const slot of group.slots) {
       out.push(`                 <${slot.kind}>: ${slot.values.join(", ")}`);
+    }
+    const [only] = group.repos;
+    if (group.repos.length > 1 || (only !== undefined && only.repo !== filter.project)) {
+      const named = group.repos.map(({ repo, count }) =>
+        group.repos.length > 1 ? `${repo ?? "no repo"} (${String(count)})` : (repo ?? "no repo"),
+      );
+      out.push(`                 ${group.repos.length > 1 ? "repos" : "repo"} ${named.join(", ")}`);
     }
   }
   if (report.groups.length > GROUP_LINES) {

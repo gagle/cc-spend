@@ -18,7 +18,8 @@ similar operations. Then the spec records, after each task, the tool calls the m
 with other paths, numbers, strings) as proposals for deterministic scripts: a script runs without the model, so the
 next run costs no tokens. Planning: add `Repeats: on («<user's words>»)` to context.md Rules, and after `new` run
 `node __SKILL_DIR__/spec-tool.mjs --spec <folder> repeats --project <repo>` once per repo (last 30 days →
-`automations/repo.md`); a candidate that would cut a task's turns becomes a task of this spec. Off by default.
+`automations/repo.md`); a candidate that would cut a task's turns becomes a task of this spec. Each line names the
+git repo its calls act on (`· repo <path>`), not the session folder. Off by default.
 
 Planning sets the cost of every later task, so it needs `opus` or `fable` (`fable` costs about 2× per token: plan on it only when the session already runs it). On any other model, stop before any work and ask the user to switch (or to reply "go on" for a small request). Tasks run on `opus` or `sonnet` only.
 
@@ -303,7 +304,7 @@ The next session reads the spec files, not this message. Write only what the use
 - one line per task run this turn: `T<nn> <status>` + the proof in a few words (SHA, gate result);
 - one line per thing that waits on the user (a GATE, an open decision that blocks a task, a model switch);
 - `Repeats: on` and candidates found: the `Repeats:` line, then ask which to turn into scripts. Accepted → new
-  `opus` task (step 7): script in the repo (stdlib, inputs, stdout, exit code, self-test), named in the repo's
+  `opus` task (step 7): script in the repo its line names (stdlib, inputs, stdout, exit code, self-test), named in the repo's
   CLAUDE.md «Tools» line or a new skill, so later tasks and specs call it instead of repeating the calls;
 - an MR line only when an MR was opened or changed (URL);
 - the resume line, last.

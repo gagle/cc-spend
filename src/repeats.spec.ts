@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { cacheWriteRate, ratesFor, tokensCost } from "./pricing.js";
 import {
+  callDir,
   findRepeats,
   formatRepeats,
   parseRepeatsArgs,
@@ -14,6 +15,7 @@ import {
   type RepeatFilter,
   type RepeatsArgs,
   repeatsOutput,
+  repoOf,
   resolveRepeats,
   templateOf,
 } from "./repeats.js";
@@ -102,6 +104,8 @@ describe("parseToolCalls", () => {
         sessionId: "s1",
         timestamp: "2026-11-28T10:00:00.000Z",
         cwd: "/work/app",
+        dir: "/work/app",
+        repo: null,
         turnKey: "r-1|m-1",
       },
       expect.objectContaining({ tool: "Read", input: '{"file_path":"/f","limit":2}' }),
@@ -122,6 +126,8 @@ describe("parseToolCalls", () => {
         sessionId: "unknown",
         timestamp: "",
         cwd: "",
+        dir: "",
+        repo: null,
         turnKey: "|u1",
       },
     ]);
@@ -430,6 +436,7 @@ describe("formatRepeats", () => {
       resultUsd: 0.1,
       slots: [{ kind: "n" as const, values: ["1", "2"] }],
       example: "x 1",
+      repos: [],
     };
     const text = formatRepeats(
       {
@@ -467,5 +474,137 @@ describe("formatRepeats", () => {
     );
     expect(short).toContain("Repeated sequences");
     expect(short).not.toContain("more (--json for all)");
+  });
+});
+
+describe("callDir", () => {
+  const sh = (command: string): string => callDir("Bash", { command }, "/s", "/h");
+  it("follows cd and the dir flags of a Bash command, the last one wins", () => {
+    expect(sh("cd /a && x")).toBe("/a");
+    expect(sh("cd sub; x")).toBe("/s/sub");
+    expect(sh("cd ~/r && x")).toBe("/h/r");
+    expect(sh("cd ~ || x")).toBe("/h");
+    expect(sh("cd")).toBe("/h");
+    expect(sh("cd '/q' && x")).toBe("/q");
+    expect(sh("cd $D && x")).toBe("/s"); // a variable: unknown, unchanged
+    expect(sh("git -C $D log")).toBe("/s");
+    expect(sh("git -C /b log")).toBe("/b");
+    expect(sh("pnpm -C /c test")).toBe("/c");
+    expect(sh("pnpm --dir c test")).toBe("/s/c");
+    expect(sh("npm --prefix /d run x")).toBe("/d");
+    expect(sh("git -C /b log && cd /a && ls")).toBe("/a");
+    expect(sh("cd /a && git -C b log && ls")).toBe("/a/b");
+    expect(sh("git log -C")).toBe("/s"); // flag without a value
+    expect(sh("ls /x")).toBe("/s");
+    expect(sh("constructor -C /x")).toBe("/s"); // not Object.prototype (found on real data)
+    expect(callDir("Bash", { command: 5 }, "/s", "/h")).toBe("/s");
+    expect(callDir("Bash", { command: "cd /a" }, "", "/h")).toBe("");
+  });
+
+  it("takes a file tool's folder, relative to the cwd; no path → cwd", () => {
+    expect(callDir("Read", { file_path: "/a/b.ts" }, "/s", "/h")).toBe("/a");
+    expect(callDir("Edit", { file_path: "src/b.ts" }, "/s", "/h")).toBe("/s/src");
+    expect(callDir("NotebookEdit", { notebook_path: "/n/x.ipynb" }, "/s", "/h")).toBe("/n");
+    expect(callDir("Grep", { path: "/g", pattern: "x" }, "/s", "/h")).toBe("/g");
+    expect(callDir("Glob", { pattern: "*.ts" }, "/s", "/h")).toBe("/s");
+    expect(callDir("Read", { file_path: "" }, "/s", "/h")).toBe("/s");
+    expect(callDir("Read", { file_path: "b.ts" }, "/s", "/h")).toBe("/s");
+    expect(callDir("Read", { file_path: "src/b.ts" }, "", "/h")).toBe(""); // no base
+    expect(callDir("Read", { file_path: "/a/b.ts" }, "", "/h")).toBe("/a");
+  });
+});
+
+describe("repoOf and the project filter", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "repo-of-"));
+  });
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("finds the nearest .git folder or file, else null, and remembers it", () => {
+    mkdirSync(path.join(root, "a", ".git"), { recursive: true });
+    mkdirSync(path.join(root, "a", "src", "deep"), { recursive: true });
+    mkdirSync(path.join(root, "w"));
+    writeFileSync(path.join(root, "w", ".git"), "gitdir: /x");
+    mkdirSync(path.join(root, "none"));
+    expect(repoOf(path.join(root, "a", "src", "deep"))).toBe(path.join(root, "a"));
+    expect(repoOf(path.join(root, "w"))).toBe(path.join(root, "w"));
+    expect(repoOf(path.join(root, "none"))).toBeNull();
+    expect(repoOf("")).toBeNull();
+    rmSync(path.join(root, "a", ".git"), { recursive: true });
+    expect(repoOf(path.join(root, "a", "src", "deep"))).toBe(path.join(root, "a")); // cache hit
+  });
+
+  it("counts a call for the repo it acts on, not the session cwd", () => {
+    const a = path.join(root, "a");
+    const b = path.join(root, "b");
+    mkdirSync(path.join(a, ".git"), { recursive: true });
+    mkdirSync(path.join(b, ".git"), { recursive: true });
+    const commit = `cd ${b} && git commit -m x`;
+    const lines = [
+      line("1", [bash(commit)], { cwd: a }),
+      line("2", [bash(commit)], { cwd: a }),
+      line("3", [bash("ls")], { cwd: a }),
+    ];
+    const inB = findRepeats([lines], { ...NONE, project: b }, 2);
+    expect(inB.groups.map((g) => [g.template, g.count, g.repos])).toEqual([
+      ["cd <path> && git commit -m x", 2, [{ repo: b, count: 2 }]],
+    ]);
+    expect(findRepeats([lines], { ...NONE, project: a }, 2).calls).toBe(1);
+    const all = findRepeats(
+      [
+        [
+          ...lines,
+          line("4", [bash(commit)], { cwd: a, sessionId: "s2" }),
+          line("5", [bash(`cd ${a} && git commit -m x`)], { cwd: b }),
+        ],
+      ],
+      NONE,
+      2,
+    );
+    expect(all.groups[0]?.repos).toEqual([
+      { repo: b, count: 3 },
+      { repo: a, count: 1 },
+    ]);
+  });
+});
+
+describe("formatRepeats repo lines", () => {
+  const group = (repos: ReadonlyArray<{ repo: string | null; count: number }>) => ({
+    tool: "Bash",
+    template: "x",
+    count: 2,
+    variants: 1,
+    sessions: 1,
+    usd: 0.5,
+    resultUsd: 0,
+    slots: [],
+    example: "x",
+    repos,
+  });
+  const text = (
+    repos: ReadonlyArray<{ repo: string | null; count: number }>,
+    project: string | null,
+  ): string =>
+    formatRepeats(
+      { calls: 2, usd: 1, groups: [group(repos)], sequences: [] },
+      { ...NONE, project },
+    );
+  it("names the repo when it is not --project, or every repo when several", () => {
+    expect(text([{ repo: "/b", count: 2 }], "/b")).not.toContain("repo");
+    expect(text([{ repo: null, count: 2 }], null)).not.toContain("repo");
+    expect(text([{ repo: "/b", count: 2 }], null)).toContain("                 repo /b");
+    expect(text([{ repo: null, count: 2 }], "/b")).toContain("repo no repo");
+    expect(
+      text(
+        [
+          { repo: "/b", count: 2 },
+          { repo: null, count: 1 },
+        ],
+        "/b",
+      ),
+    ).toContain("repos /b (2), no repo (1)");
   });
 });

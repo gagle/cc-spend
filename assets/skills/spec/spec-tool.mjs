@@ -349,8 +349,16 @@ export function repeatsSection(heading, report) {
   ];
   for (const g of report.groups) {
     const inputs = g.slots.map((x) => `<${x.kind}>: ${x.values.join(", ")}`).join("; ");
+    // the repo the calls act on: an accepted script goes there (cc-spend ≥ repos)
+    const repos = g.repos ?? [];
+    const where =
+      repos.length > 1
+        ? ` · repos ${repos.map((x) => `${x.repo ?? "no repo"} (${x.count})`).join(", ")}`
+        : repos[0]?.repo
+          ? ` · repo ${repos[0].repo}`
+          : "";
     lines.push(
-      `- ${g.count}× ${usd(g.usd)} ${g.tool} ${code(g.template)}${inputs ? ` · inputs ${inputs}` : " · same call"}${g.variants > 1 ? ` · e.g. ${code(g.example)}` : ""}`,
+      `- ${g.count}× ${usd(g.usd)} ${g.tool} ${code(g.template)}${inputs ? ` · inputs ${inputs}` : " · same call"}${g.variants > 1 ? ` · e.g. ${code(g.example)}` : ""}${where}`,
     );
   }
   // calls made one after the other again and again: one script for the whole routine (cc-spend ≥ sequences)
@@ -707,6 +715,7 @@ function selfTest() {
           usd: 0.5,
           slots: [{ kind: "path", values: ["a.ts", "b.ts"] }],
           example: "pnpm vitest run a.ts",
+          repos: [{ repo: "/r/a", count: 3 }],
         },
         {
           tool: "Read",
@@ -716,6 +725,10 @@ function selfTest() {
           usd: 0.25,
           slots: [],
           example: "",
+          repos: [
+            { repo: "/r/a", count: 1 },
+            { repo: null, count: 1 },
+          ],
         },
       ],
       sequences: [
@@ -746,11 +759,14 @@ function selfTest() {
     assert.ok(auto.includes("5 of 9 calls repeat in 2 groups, est. $0.75 of $2.00"), auto);
     assert.ok(
       auto.includes(
-        "- 3× $0.50 Bash `pnpm vitest run <path>` · inputs <path>: a.ts, b.ts · e.g. `pnpm vitest run a.ts`",
+        "- 3× $0.50 Bash `pnpm vitest run <path>` · inputs <path>: a.ts, b.ts · e.g. `pnpm vitest run a.ts` · repo /r/a",
       ),
       auto,
     );
-    assert.ok(auto.includes("- 2× $0.25 Read `` {`x`} `` · same call"), auto);
+    assert.ok(
+      auto.includes("- 2× $0.25 Read `` {`x`} `` · same call · repos /r/a (1), no repo (1)"),
+      auto,
+    );
     assert.ok(
       auto.includes("- seq 2× $0.50 Read `` {`x`} `` → Bash `pnpm vitest run <path>`"),
       auto,
