@@ -78,7 +78,8 @@ when that rule is there.
 - `status T<nn> DOING` appends `T<nn> DOING since <ISO>` to log.md (always, also when repeats are off).
 - `repeats T<nn>` takes the newest such line and the session id (`--session`, else `$CLAUDE_CODE_SESSION_ID`). It
   runs `cc-spend repeats --session <id> --since <ISO> --json` with the stamped bin (`__CC_SPEND_BIN__`, as in
-  `context-check.mjs`). It appends one section to `automations/T<nn>.md` and prints
+  `context-check.mjs`). It appends one section to `automations/T<nn>.md` (one line per group, then one
+  `- seq <n>× $<x> <step> → <step>` line per repeated sequence) and prints
   `Repeats: <n> script candidates, est. $<x> → automations/T<nn>.md` or `Repeats: none`.
 - `repeats --project <dir>` (planning, once per repo) does the same over the last 30 days → `automations/repo.md`.
 - The final message offers the candidates. An accepted one becomes an `opus` task. The task writes the script in

@@ -26,22 +26,39 @@ not use the transcript index: the index keeps no tool input.
 - Every other tool (Read, Grep, Edit, MCP …): the exact input as JSON with sorted keys. A template of `Read <path>`
   would put every read in one group.
 - A slot with only one value in its group is a constant, not an input: it is not listed.
-- Not detected: a sequence of several calls that repeats. This is a possible upgrade (n-grams of templates).
+
+## Sequences (`findSequences`)
+
+A routine of several calls (read a file, then run a test, then grep) is one script too. Per transcript file, in
+order, each call becomes its key (tool + template). Sequences of 2 to 4 keys are counted without overlap (an
+occurrence starts after the previous one ends). A sequence of one key only is skipped: it is already a group. A
+sequence seen `--min` times or more is kept, longest first, unless every one of its occurrences is inside an
+occurrence of a longer kept sequence (maximal only). Sequences never cross files: the order between two sessions
+means nothing. A sequence's `est.$` is the sum of its step calls' `est.$` in the counted occurrences.
 
 ## Cost estimate
 
 Claude Code writes one transcript line per content block, and each line carries the usage of the whole response
 (`Turn.key`). Each response is priced once (`priceTurn`). Its $ is split evenly among its `tool_use` blocks.
-`est.$` of a group is the sum of the shares of its calls. Groups are sorted by `est.$`, then by count. This is an
-estimate: the next response also pays to read the call's result.
+A call's `est.$` is its share plus its result cost (`resultUsd`). Groups are sorted by `est.$`, then by count.
+
+Result cost (`resultCost`): the next response in the same file takes in the tool results. The tokens it pays for are
+its context minus this response's context minus this response's output. They are priced at the next response's
+model 5m cache-write rate (`cacheWriteRate`) and split among this response's calls by the length of each
+`tool_result` content (the user line, matched by `tool_use_id`; no result found → equal split). Last response of a
+file, no context growth, or an unpriced model → 0. Later responses read the result again from cache until a
+compaction: that is not counted (ponytail: needs a compaction model), so `est.$` stays a lower bound.
 
 ## Output
 
 Text: one line per group (count, `est.$`, tool, template), one indented line per input slot with up to 5 values
-(each cut to 60 characters), at most 15 groups. `--json`: `{ range, sessions, since, project, min, calls, usd,
-groups[] }`. Each group has `tool`, `template`, `count`, `variants` (distinct exact inputs), `sessions`, `usd`,
-`slots[] { kind, values }` and `example`.
+(each cut to 60 characters), at most 15 groups. Then «Repeated sequences»: one line per sequence (count, `est.$`,
+steps joined by `→`, each template cut to 60 characters), at most 10. `--json`: `{ range, sessions, since,
+project, min, calls, usd, groups[], sequences[] }`. Each group has `tool`, `template`, `count`, `variants` (distinct
+exact inputs), `sessions`, `usd`, `resultUsd`, `slots[] { kind, values }` and `example`. Each sequence has
+`steps[] { tool, template }`, `count` and `usd`.
 
 ## Tests
 
-`src/repeats.spec.ts`: templates, call parsing, grouping and $ split, filters, flags, file selection, text and JSON.
+`src/repeats.spec.ts`: templates, call and result parsing, grouping and $ split, result cost, sequences, filters,
+flags, file selection, text and JSON.

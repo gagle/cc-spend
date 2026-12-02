@@ -3,13 +3,15 @@ import path from "node:path";
 
 import { localDateKey } from "./clock.js";
 import { money } from "./live-render.js";
+import { cacheWriteRate, ratesFor, tokensCost } from "./pricing.js";
 import { type DayRange, resolveRange } from "./report.js";
 import { sessionFiles } from "./session-report.js";
 import { listTranscripts, projectsDir } from "./transcript-index.js";
-import { parseTurn, priceTurn } from "./transcript-parse.js";
+import { contextTokens, parseTurn, priceTurn, type Turn } from "./transcript-parse.js";
 
 /** One tool call the model made, from a `tool_use` block of an assistant transcript line. */
 export interface ToolCall {
+  readonly id: string; // tool_use id: its tool_result carries it
   readonly tool: string;
   readonly input: string; // the command for Bash, else the input as stable JSON
   readonly sessionId: string;
@@ -32,7 +34,8 @@ export interface RepeatGroup {
   readonly count: number;
   readonly variants: number; // distinct exact inputs: 1 = the same call again and again
   readonly sessions: number;
-  readonly usd: number; // estimate: each call's share of the response that made it
+  readonly usd: number; // estimate: each call's share of the response that made it + resultUsd
+  readonly resultUsd: number; // estimate: the next response taking in the call's result
   readonly slots: ReadonlyArray<{
     readonly kind: SlotKind;
     readonly values: ReadonlyArray<string>;
@@ -40,10 +43,18 @@ export interface RepeatGroup {
   readonly example: string;
 }
 
+/** Calls made one after the other again and again (in one transcript): one script for the whole routine. */
+export interface RepeatSequence {
+  readonly steps: ReadonlyArray<{ readonly tool: string; readonly template: string }>;
+  readonly count: number; // occurrences that do not overlap
+  readonly usd: number; // the step calls' est.$ of those occurrences
+}
+
 export interface RepeatReport {
   readonly calls: number;
   readonly usd: number;
   readonly groups: ReadonlyArray<RepeatGroup>; // count ≥ min, costliest first
+  readonly sequences: ReadonlyArray<RepeatSequence>; // count ≥ min, maximal only, costliest first
 }
 
 const SLOT_VALUES = 5; // sample values kept per slot
@@ -109,6 +120,7 @@ export function parseToolCalls(line: string): ReadonlyArray<ToolCall> {
     const input = (block.input ?? {}) as Record<string, unknown>;
     return [
       {
+        id: text(block.id),
         tool: block.name,
         input:
           block.name === "Bash" && typeof input.command === "string"
@@ -142,32 +154,148 @@ function keep(call: ToolCall, filter: RepeatFilter): boolean {
   return true;
 }
 
-/** Groups the calls of these transcript lines by template; only groups seen `min` times or more. */
+/** The `tool_result` blocks of one user transcript line: tool_use id → length of the result's content. */
+export function parseToolResults(line: string): ReadonlyArray<readonly [string, number]> {
+  if (!line.includes('"tool_result"')) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const message = (parsed as { message?: { content?: unknown } } | null)?.message;
+  if (!Array.isArray(message?.content)) return [];
+  return (message.content as Array<Record<string, unknown> | null>).flatMap((block) =>
+    block?.type === "tool_result" && typeof block.tool_use_id === "string"
+      ? [
+          [
+            block.tool_use_id,
+            typeof block.content === "string"
+              ? block.content.length
+              : JSON.stringify(block.content ?? "").length,
+          ] as const,
+        ]
+      : [],
+  );
+}
+
+/** $ for the tokens the next response pays to take in this response's tool results (D12): the context growth
+ * past this response's own output, at the next model's 5m cache-write rate. Last response or no growth → 0. */
+function resultCost(turn: Turn, next: Turn | undefined): number {
+  if (next === undefined) return 0;
+  const grown = contextTokens(next) - contextTokens(turn) - turn.output;
+  const rates = ratesFor(next.model, next.fast, contextTokens(next), next.usOnly);
+  return grown > 0 && rates !== null ? tokensCost(grown, cacheWriteRate(rates, "5m")) : 0;
+}
+
+const SEQUENCE_MAX = 4;
+
+/** Maximal call sequences (2..4 steps, not all one call) seen `min` times or more without overlap, per file. */
+function findSequences(
+  files: ReadonlyArray<ReadonlyArray<ToolCall>>,
+  keyOf: (call: ToolCall) => string,
+  usdOf: (call: ToolCall) => number,
+  min: number,
+): Array<RepeatSequence> {
+  const out: Array<RepeatSequence> = [];
+  const reported: Array<{ file: number; start: number; end: number }> = [];
+  for (let n = SEQUENCE_MAX; n >= 2; n--) {
+    const found = new Map<
+      string,
+      { steps: Array<ToolCall>; at: Array<{ file: number; start: number }>; usd: number }
+    >();
+    files.forEach((calls, file) => {
+      const keys = calls.map(keyOf);
+      const nextFree = new Map<string, number>(); // per sequence: first index after its last occurrence
+      for (let start = 0; start + n <= keys.length; start++) {
+        const gram = keys.slice(start, start + n);
+        if (gram.every((key) => key === gram[0])) continue; // one call repeated: already a group
+        const id = gram.join("\u0001");
+        if ((nextFree.get(id) ?? 0) > start) continue; // overlaps the previous occurrence
+        nextFree.set(id, start + n);
+        const steps = calls.slice(start, start + n);
+        const acc = found.get(id) ?? { steps, at: [], usd: 0 };
+        acc.at.push({ file, start });
+        acc.usd += steps.reduce((sum, call) => sum + usdOf(call), 0);
+        found.set(id, acc);
+      }
+    });
+    // ponytail: O(occurrences × reported) containment scan; an interval index if reports grow large
+    const kept = [...found.values()].filter(
+      (acc) =>
+        acc.at.length >= min &&
+        !acc.at.every(({ file, start }) =>
+          reported.some((r) => r.file === file && r.start <= start && start + n <= r.end),
+        ),
+    );
+    for (const acc of kept) {
+      reported.push(...acc.at.map(({ file, start }) => ({ file, start, end: start + n })));
+      out.push({
+        steps: acc.steps.map((call) => ({
+          tool: call.tool,
+          template: templateOf(call.tool, call.input).template,
+        })),
+        count: acc.at.length,
+        usd: acc.usd,
+      });
+    }
+  }
+  return out.sort((a, b) => b.usd - a.usd || b.count - a.count);
+}
+
+/** Groups the calls of these transcripts (one line list per file) by template; only groups seen `min` times
+ * or more. */
 export function findRepeats(
-  lines: Iterable<string>,
+  files: Iterable<Iterable<string>>,
   filter: RepeatFilter,
   min: number,
 ): RepeatReport {
   const calls: Array<ToolCall> = [];
+  const perFile: Array<ReadonlyArray<ToolCall>> = [];
   const turnUsd = new Map<string, number>();
-  for (const line of lines) {
-    const found = parseToolCalls(line).filter((call) => keep(call, filter));
-    if (found.length === 0) continue;
-    calls.push(...found);
-    const turn = parseTurn(line);
-    if (turn === null || turnUsd.has(turn.key)) continue; // one line per content block, same usage
-    const cost = priceTurn(turn);
-    turnUsd.set(
-      turn.key,
-      cost === null
-        ? 0
-        : cost.input + cost.output + cost.cacheRead + cost.cacheWrite + cost.webSearch,
-    );
+  const resultUsd = new Map<ToolCall, number>();
+  for (const lines of files) {
+    const turns = new Map<string, Turn>(); // file order; one line per content block, same usage
+    const resultChars = new Map<string, number>();
+    const fileCalls: Array<ToolCall> = [];
+    for (const line of lines) {
+      const turn = parseTurn(line);
+      if (turn !== null && !turns.has(turn.key)) turns.set(turn.key, turn);
+      for (const [id, chars] of parseToolResults(line)) resultChars.set(id, chars);
+      fileCalls.push(...parseToolCalls(line).filter((call) => keep(call, filter)));
+    }
+    const byTurn = new Map<string, Array<ToolCall>>();
+    for (const call of fileCalls)
+      byTurn.set(call.turnKey, [...(byTurn.get(call.turnKey) ?? []), call]);
+    const order = [...turns.values()];
+    order.forEach((turn, i) => {
+      const own = byTurn.get(turn.key);
+      if (own === undefined) return;
+      const cost = priceTurn(turn);
+      turnUsd.set(
+        turn.key,
+        cost === null
+          ? 0
+          : cost.input + cost.output + cost.cacheRead + cost.cacheWrite + cost.webSearch,
+      );
+      // split by result length: a long result is most of what the next response takes in
+      const usd = resultCost(turn, order[i + 1]);
+      const chars = own.map((call) => resultChars.get(call.id) ?? 0);
+      const total = chars.reduce((sum, n) => sum + n, 0);
+      own.forEach((call, k) =>
+        resultUsd.set(call, total === 0 ? usd / own.length : (usd * (chars[k] as number)) / total),
+      );
+    });
+    calls.push(...fileCalls);
+    perFile.push(fileCalls);
   }
   const perTurn = new Map<string, number>();
   for (const call of calls) perTurn.set(call.turnKey, (perTurn.get(call.turnKey) ?? 0) + 1);
   const share = (call: ToolCall): number =>
     (turnUsd.get(call.turnKey) ?? 0) / (perTurn.get(call.turnKey) as number);
+  const resultOf = (call: ToolCall): number => resultUsd.get(call) ?? 0;
+  const keyOf = (call: ToolCall): string =>
+    `${call.tool}\0${templateOf(call.tool, call.input).template}`;
 
   interface Acc {
     tool: string;
@@ -176,13 +304,14 @@ export function findRepeats(
     inputs: Set<string>;
     sessions: Set<string>;
     usd: number;
+    resultUsd: number;
     slots: Array<{ kind: SlotKind; values: Set<string> }>;
     example: string;
   }
   const groups = new Map<string, Acc>();
   for (const call of calls) {
     const { template, params } = templateOf(call.tool, call.input);
-    const key = `${call.tool}\0${template}`;
+    const key = keyOf(call);
     const acc = groups.get(key) ?? {
       tool: call.tool,
       template,
@@ -190,13 +319,15 @@ export function findRepeats(
       inputs: new Set<string>(),
       sessions: new Set<string>(),
       usd: 0,
+      resultUsd: 0,
       slots: params.map(({ kind }) => ({ kind, values: new Set<string>() })),
       example: call.input,
     };
     acc.count += 1;
     acc.inputs.add(call.input);
     acc.sessions.add(call.sessionId);
-    acc.usd += share(call);
+    acc.usd += share(call) + resultOf(call);
+    acc.resultUsd += resultOf(call);
     params.forEach(({ value }, i) => (acc.slots[i] as { values: Set<string> }).values.add(value));
     groups.set(key, acc);
   }
@@ -209,6 +340,7 @@ export function findRepeats(
       variants: acc.inputs.size,
       sessions: acc.sessions.size,
       usd: acc.usd,
+      resultUsd: acc.resultUsd,
       // a slot with one value is a constant of the script, not an input
       slots: acc.slots
         .filter((slot) => slot.values.size > 1)
@@ -223,6 +355,7 @@ export function findRepeats(
     calls: calls.length,
     usd: [...turnUsd.values()].reduce((sum, usd) => sum + usd, 0),
     groups: repeated,
+    sequences: findSequences(perFile, keyOf, (call) => share(call) + resultOf(call), min),
   };
 }
 
@@ -294,8 +427,8 @@ export function resolveRepeats(
   return { files, filter: { since: args.since, range, project: args.project } };
 }
 
-export function* transcriptLines(files: ReadonlyArray<string>): Generator<string> {
-  for (const file of files) yield* readFileSync(file, "utf8").split("\n");
+export function* transcriptFiles(files: ReadonlyArray<string>): Generator<ReadonlyArray<string>> {
+  for (const file of files) yield readFileSync(file, "utf8").split("\n");
 }
 
 export function repeatsJson(
@@ -312,10 +445,12 @@ export function repeatsJson(
     calls: report.calls,
     usd: report.usd,
     groups: report.groups,
+    sequences: report.sequences,
   };
 }
 
 const GROUP_LINES = 15;
+const SEQUENCE_LINES = 10;
 
 export function formatRepeats(report: RepeatReport, filter: RepeatFilter): string {
   const scope = [
@@ -341,10 +476,24 @@ export function formatRepeats(report: RepeatReport, filter: RepeatFilter): strin
   if (report.groups.length > GROUP_LINES) {
     out.push(`  … ${String(report.groups.length - GROUP_LINES)} more (--json for all)`);
   }
+  if (report.sequences.length > 0) {
+    out.push("", "Repeated sequences", "     ×    est.$  steps");
+    for (const sequence of report.sequences.slice(0, SEQUENCE_LINES)) {
+      const steps = sequence.steps.map(
+        (step) => `${step.tool} ${clip(step.template, VALUE_CHARS)}`,
+      );
+      out.push(
+        `  ${String(sequence.count).padStart(4)}  ${money(sequence.usd).padStart(7)}  ${steps.join(" → ")}`,
+      );
+    }
+    if (report.sequences.length > SEQUENCE_LINES) {
+      out.push(`  … ${String(report.sequences.length - SEQUENCE_LINES)} more (--json for all)`);
+    }
+  }
   out.push(
     "",
-    "Each group is a candidate script: its <slots> are the inputs. A script runs without the model, so it costs no tokens.",
-    "est.$ = each call's share of the response that made it (API-equivalent estimate).",
+    "Each group is a candidate script: its <slots> are the inputs. A script runs without the model, so it costs no tokens. A sequence is one script for the whole routine.",
+    "est.$ = each call's share of the response that made it + the next response taking in its result (API-equivalent estimate).",
   );
   return out.join("\n");
 }
@@ -353,7 +502,7 @@ export function formatRepeats(report: RepeatReport, filter: RepeatFilter): strin
 export function repeatsOutput(args: RepeatsArgs, now: Date, root?: string): string {
   const resolved = resolveRepeats(args, now, root);
   if (typeof resolved === "string") throw new Error(resolved);
-  const report = findRepeats(transcriptLines(resolved.files), resolved.filter, args.min);
+  const report = findRepeats(transcriptFiles(resolved.files), resolved.filter, args.min);
   return args.json
     ? JSON.stringify(repeatsJson(report, args, resolved.filter), null, 2)
     : formatRepeats(report, resolved.filter);

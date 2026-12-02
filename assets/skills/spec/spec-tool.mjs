@@ -353,6 +353,12 @@ export function repeatsSection(heading, report) {
       `- ${g.count}× ${usd(g.usd)} ${g.tool} ${code(g.template)}${inputs ? ` · inputs ${inputs}` : " · same call"}${g.variants > 1 ? ` · e.g. ${code(g.example)}` : ""}`,
     );
   }
+  // calls made one after the other again and again: one script for the whole routine (cc-spend ≥ sequences)
+  for (const q of report.sequences ?? []) {
+    lines.push(
+      `- seq ${q.count}× ${usd(q.usd)} ${q.steps.map((x) => `${x.tool} ${code(x.template)}`).join(" → ")}`,
+    );
+  }
   lines.push(
     "Proposal per line: deterministic script (stdlib, inputs = slots, stdout = only what the model needed from the call, exit ≠ 0 on error, self-test), named in the repo's CLAUDE.md «Tools» line or a skill. Accepted → new task (protocol step 7).",
   );
@@ -712,6 +718,16 @@ function selfTest() {
           example: "",
         },
       ],
+      sequences: [
+        {
+          steps: [
+            { tool: "Read", template: "{`x`}" },
+            { tool: "Bash", template: "pnpm vitest run <path>" },
+          ],
+          count: 2,
+          usd: 0.5,
+        },
+      ],
     };
     const fake = (args) => (asked.push(args), JSON.stringify(report));
     assert.equal(
@@ -735,6 +751,10 @@ function selfTest() {
       auto,
     );
     assert.ok(auto.includes("- 2× $0.25 Read `` {`x`} `` · same call"), auto);
+    assert.ok(
+      auto.includes("- seq 2× $0.50 Read `` {`x`} `` → Bash `pnpm vitest run <path>`"),
+      auto,
+    );
     const none = () => JSON.stringify({ calls: 1, usd: 0, groups: [] });
     assert.equal(repeats(s, null, { project: repo, run: none }), "Repeats: none");
     assert.ok(r(path.join("automations", "repo.md")).includes("Nothing repeats (1 calls)."));

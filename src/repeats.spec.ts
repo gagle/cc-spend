@@ -4,11 +4,13 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { cacheWriteRate, ratesFor, tokensCost } from "./pricing.js";
 import {
   findRepeats,
   formatRepeats,
   parseRepeatsArgs,
   parseToolCalls,
+  parseToolResults,
   type RepeatFilter,
   type RepeatsArgs,
   repeatsOutput,
@@ -27,6 +29,7 @@ const ARGS: RepeatsArgs = {
 };
 
 interface Call {
+  readonly id?: string;
   readonly name: unknown;
   readonly input?: unknown;
 }
@@ -93,6 +96,7 @@ describe("parseToolCalls", () => {
     );
     expect(calls).toEqual([
       {
+        id: "",
         tool: "Bash",
         input: "ls",
         sessionId: "s1",
@@ -112,6 +116,7 @@ describe("parseToolCalls", () => {
     });
     expect(parseToolCalls(raw)).toEqual([
       {
+        id: "",
         tool: "Glob",
         input: "{}",
         sessionId: "unknown",
@@ -155,7 +160,7 @@ describe("findRepeats", () => {
       }),
       "",
     ];
-    const report = findRepeats(lines, NONE, 2);
+    const report = findRepeats([lines], NONE, 2);
     expect(report.calls).toBe(10); // the unpriced line without usage counts, $0
     expect(report.groups.map((g) => [g.template, g.count, g.variants, g.sessions])).toEqual([
       ["git status", 3, 1, 1],
@@ -183,25 +188,137 @@ describe("findRepeats", () => {
       at("5", "2026-11-28T12:00:00.000Z", ""),
       at("6", ""),
     ];
-    const since = findRepeats(lines, { ...NONE, since: "2026-11-28T10:00:00.000Z" }, 2);
+    const since = findRepeats([lines], { ...NONE, since: "2026-11-28T10:00:00.000Z" }, 2);
     expect(since.calls).toBe(4);
     const day = findRepeats(
-      lines,
+      [lines],
       { ...NONE, range: { label: "x", from: "2026-11-01", to: "2026-11-30" } },
       2,
     );
     expect(day.calls).toBe(5);
-    expect(findRepeats(lines, { ...NONE, project: "/work/app" }, 2).calls).toBe(4);
+    expect(findRepeats([lines], { ...NONE, project: "/work/app" }, 2).calls).toBe(4);
   });
 
   it("caps sample values and clips long ones", () => {
     const lines = Array.from({ length: 7 }, (_, i) =>
       line(String(i), [bash(`echo '${"x".repeat(70)}${String(i)}'`)]),
     );
-    const [group] = findRepeats(lines, NONE, 2).groups;
+    const [group] = findRepeats([lines], NONE, 2).groups;
     expect(group?.slots[0]?.values).toHaveLength(5);
     expect(group?.slots[0]?.values[0]).toHaveLength(60);
     expect(group?.slots[0]?.values[0]?.endsWith("…")).toBe(true);
+  });
+});
+
+describe("parseToolResults", () => {
+  it("reads each tool_result's id and content length", () => {
+    const raw = JSON.stringify({
+      type: "user",
+      message: {
+        content: [
+          null,
+          { type: "text", text: "tool_result" },
+          { type: "tool_result", tool_use_id: 5, content: "x" },
+          { type: "tool_result", tool_use_id: "a", content: "abc" },
+          { type: "tool_result", tool_use_id: "b", content: [{ type: "text", text: "y" }] },
+          { type: "tool_result", tool_use_id: "c" },
+        ],
+      },
+    });
+    expect(parseToolResults(raw)).toEqual([
+      ["a", 3],
+      ["b", JSON.stringify([{ type: "text", text: "y" }]).length],
+      ["c", 2],
+    ]);
+  });
+
+  it("ignores lines without a tool_result, garbage and lines without content", () => {
+    expect(parseToolResults(JSON.stringify({ type: "user" }))).toEqual([]);
+    expect(parseToolResults('{"tool_result"')).toEqual([]);
+    expect(parseToolResults(JSON.stringify("tool_result"))).toEqual([]); // not an object
+    expect(parseToolResults(JSON.stringify({ x: "tool_result" }))).toEqual([]);
+    expect(parseToolResults(JSON.stringify({ message: { content: "tool_result" } }))).toEqual([]);
+  });
+});
+
+function usage(raw: string, input: number, output: number): string {
+  const entry = JSON.parse(raw) as { message: { usage: unknown } };
+  entry.message.usage = { input_tokens: input, output_tokens: output };
+  return JSON.stringify(entry);
+}
+const results = (chars: Record<string, number>): string =>
+  JSON.stringify({
+    type: "user",
+    message: {
+      content: Object.entries(chars).map(([id, n]) => ({
+        type: "tool_result",
+        tool_use_id: id,
+        content: "r".repeat(n),
+      })),
+    },
+  });
+
+describe("findRepeats result cost", () => {
+  it("prices the context growth the next response pays for, split by result length", () => {
+    const ls = (id: string): Call => ({ id, name: "Bash", input: { command: "ls" } });
+    const pwd = (id: string): Call => ({ id, name: "Bash", input: { command: "pwd" } });
+    const lines = [
+      usage(line("1", [ls("t1"), pwd("t2")]), 1000, 10),
+      results({ t1: 300, t2: 100 }),
+      usage(line("2", [ls("t3"), pwd("t4")]), 5010, 10), // grew 4000 past turn 1 + its output
+      usage(line("3", [ls("t5")]), 7020, 10), // grew 2000; turn 2's calls have no result → equal split
+      usage(line("4", [], {}, "no-such-model"), 9000, 10), // unpriced next → turn 3 result $0
+    ];
+    const rate = cacheWriteRate(
+      ratesFor("claude-opus-5-5") as NonNullable<ReturnType<typeof ratesFor>>,
+      "5m",
+    );
+    const grew1 = tokensCost(4000, rate);
+    const grew2 = tokensCost(2000, rate);
+    const report = findRepeats([lines], NONE, 2);
+    const by = Object.fromEntries(report.groups.map((g) => [g.template, g]));
+    expect(by.ls?.resultUsd).toBeCloseTo(grew1 * 0.75 + grew2 / 2, 12);
+    expect(by.pwd?.resultUsd).toBeCloseTo(grew1 * 0.25 + grew2 / 2, 12);
+    expect((by.ls?.usd ?? 0) - (by.ls?.resultUsd ?? 0)).toBeGreaterThan(0); // share kept
+  });
+
+  it("charges no result cost to the last response or when the context did not grow", () => {
+    const lines = [line("1", [bash("ls")]), line("2", [bash("ls")])]; // output 1M, context 0
+    const [group] = findRepeats([lines], NONE, 2).groups;
+    expect(group?.resultUsd).toBe(0);
+  });
+});
+
+describe("findRepeats sequences", () => {
+  const file = (name: string, commands: string): ReadonlyArray<string> =>
+    commands.split(" ").map((command, i) => line(`${name}${String(i)}`, [bash(command)]));
+  it("keeps maximal, non-overlapping sequences of 2-4 calls seen min times in one file", () => {
+    const report = findRepeats(
+      [
+        file("f1", "a b x a b y a b"),
+        file("f2", "a b c z a b c"), // b → c only inside a → b → c: dropped
+        file("f3", "p q p q p"), // p → q → p overlaps itself: once
+        file("f4", "k"),
+        file("f5", "l"), // k → l across files: never
+        file("f6", "k"),
+        file("f7", "l"),
+        file("f8", "s s s s"), // one call repeated: a group
+      ],
+      NONE,
+      2,
+    );
+    expect(
+      report.sequences.map((q) => [q.steps.map((s) => s.template).join(">"), q.count]),
+    ).toEqual([
+      ["a>b", 5],
+      ["a>b>c", 2],
+      ["p>q", 2],
+      ["q>p", 2],
+    ]);
+    const turnUsd = report.usd / report.calls; // one call per response, all priced alike
+    expect(report.sequences[0]?.usd).toBeCloseTo(10 * turnUsd, 9);
+    expect(report.sequences[0]?.steps[0]).toEqual({ tool: "Bash", template: "a" });
+    expect(findRepeats([file("f1", "a b x a b")], NONE, 3).sequences).toEqual([]); // below min
   });
 });
 
@@ -284,14 +401,20 @@ describe("resolveRepeats and runRepeats", () => {
     const json = JSON.parse(
       repeatsOutput({ ...ARGS, json: true, sessions: ["aaaa"] }, now, root),
     ) as Record<string, unknown>;
-    expect(json).toMatchObject({ sessions: ["aaaa"], range: null, calls: 2, min: 2 });
+    expect(json).toMatchObject({
+      sessions: ["aaaa"],
+      range: null,
+      calls: 2,
+      min: 2,
+      sequences: [], // one call repeated is a group, not a sequence
+    });
     expect(() => repeatsOutput({ ...ARGS, sessions: ["zz"] }, now, root)).toThrow(/No transcript/);
   });
 });
 
 describe("formatRepeats", () => {
   it("says when nothing repeats", () => {
-    expect(formatRepeats({ calls: 3, usd: 0, groups: [] }, NONE)).toContain(
+    expect(formatRepeats({ calls: 3, usd: 0, groups: [], sequences: [] }, NONE)).toContain(
       "Nothing repeats: no script to write.",
     );
   });
@@ -304,11 +427,24 @@ describe("formatRepeats", () => {
       variants: 2,
       sessions: 1,
       usd: 0.5,
+      resultUsd: 0.1,
       slots: [{ kind: "n" as const, values: ["1", "2"] }],
       example: "x 1",
     };
     const text = formatRepeats(
-      { calls: 40, usd: 9, groups: Array.from({ length: 16 }, () => group) },
+      {
+        calls: 40,
+        usd: 9,
+        groups: Array.from({ length: 16 }, () => group),
+        sequences: Array.from({ length: 11 }, () => ({
+          steps: [
+            { tool: "Bash", template: "x <n>" },
+            { tool: "Read", template: "{}" },
+          ],
+          count: 2,
+          usd: 1,
+        })),
+      },
       {
         since: "2026-11-28T10:00:00.000Z",
         range: { label: "today", from: "a", to: "b" },
@@ -317,6 +453,19 @@ describe("formatRepeats", () => {
     );
     expect(text).toContain("Repeated operations · today · since 2026-11-28T10:00:00.000Z · /p");
     expect(text).toContain("<n>: 1, 2");
-    expect(text).toContain("… 1 more (--json for all)");
+    expect(text.match(/… 1 more \(--json for all\)/g)).toHaveLength(2); // groups and sequences
+    expect(text).toContain("Repeated sequences");
+    expect(text).toContain("     2    $1.00  Bash x <n> → Read {}");
+    const short = formatRepeats(
+      {
+        calls: 4,
+        usd: 1,
+        groups: [group],
+        sequences: [{ steps: [{ tool: "Bash", template: "x <n>" }], count: 2, usd: 1 }],
+      },
+      NONE,
+    );
+    expect(short).toContain("Repeated sequences");
+    expect(short).not.toContain("more (--json for all)");
   });
 });

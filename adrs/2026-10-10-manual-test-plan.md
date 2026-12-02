@@ -374,6 +374,8 @@ payload() { printf '%s' "$1" | HOME=$SANDBOX node /path/to/cc-spend/bin/cc-spend
 | V1  | `ccs repeats week --project .` in a repo used this week | header with calls and $; groups sorted by `est.$`; a Bash group shows `<path>` / `<n>` slots with their values                                                  | `src/repeats.spec.ts`, manual       |
 | V2  | `ccs repeats --session <id> --since <ISO> --json`       | one JSON document; `range` null; only calls at or after `since`                                                                                                 | `src/repeats.spec.ts`               |
 | V3  | `/spec --repeats <request>`; run one task               | context.md Rules has `Repeats: on`; `automations/repo.md` exists; after the task `automations/T01.md` has a section and the final message has a `Repeats:` line | `spec-tool.mjs --self-test`, manual |
+| V4  | `ccs repeats week`                                      | after the groups, a «Repeated sequences» section with steps joined by `→` (when a routine repeats)                                                              | `src/repeats.spec.ts`, manual       |
+| V5  | `ccs repeats week --json`                               | a group with `resultUsd` > 0 has `usd` higher than its share alone (`usd` − `resultUsd` > 0)                                                                    | `src/repeats.spec.ts`, manual       |
 
 ## Consequences
 
