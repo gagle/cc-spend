@@ -21,11 +21,13 @@ import {
   type BenchLabel,
   type BenchRun,
   type BenchRunArgs,
+  type BenchStepRun,
   compareLabels,
   type Fingerprint,
   parseResult,
   renderComparison,
   runProblem,
+  sumSteps,
   transcriptMetrics,
 } from "./bench.js";
 import { CONFIG_ROOT_DIR } from "./config.js";
@@ -276,15 +278,17 @@ function loadMetrics(sessionId: string): BenchRun["metrics"] {
 
 interface RunContext {
   readonly args: BenchRunArgs;
-  readonly prompt: string;
+  readonly prompts: ReadonlyArray<string>;
   readonly cwd: string;
+  readonly scratch: string;
   readonly env: Readonly<Record<string, string>>;
   readonly claudeArgs: ReadonlyArray<string>;
+  readonly log: (line: string) => void;
 }
 
-function runOnce(ctx: RunContext, warmup: boolean): BenchRun {
+/** One headless session: the prompt on stdin, a fresh session id, the result line and its transcripts. */
+function runStep(ctx: RunContext, prompt: string): BenchStepRun {
   const sessionId = randomUUID();
-  const at = new Date().toISOString();
   const out = spawnSync(
     ctx.args.claude,
     [
@@ -300,7 +304,7 @@ function runOnce(ctx: RunContext, warmup: boolean): BenchRun {
     {
       cwd: ctx.cwd,
       env: ctx.env,
-      input: ctx.prompt,
+      input: prompt,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
       stdio: ["pipe", "pipe", "inherit"],
@@ -309,28 +313,74 @@ function runOnce(ctx: RunContext, warmup: boolean): BenchRun {
   );
   if (out.error !== undefined)
     throw new Error(`Cannot run ${ctx.args.claude}: ${out.error.message}`);
-  const result = parseResult(out.stdout);
-  const metrics = loadMetrics(sessionId);
-  let check: BenchRun["check"] = null;
-  if (ctx.args.check !== null) {
-    const ran = spawnSync(ctx.args.check, {
-      cwd: ctx.cwd,
-      env: ctx.env,
-      shell: true,
-      stdio: "inherit",
-    });
-    check = { command: ctx.args.check, code: ran.status ?? 1 };
-  }
-  const problem = runProblem(result, metrics, check);
-  return { sessionId, at, warmup, ok: problem === null, problem, check, result, metrics };
+  return { sessionId, result: parseResult(out.stdout), metrics: loadMetrics(sessionId) };
+}
+
+/** Exit code of a shell command run in the run's folder with the run's env. */
+function shellCode(ctx: RunContext, command: string): number {
+  return (
+    spawnSync(command, { cwd: ctx.cwd, env: ctx.env, shell: true, stdio: "inherit" }).status ?? 1
+  );
 }
 
 const usd4 = (value: number): string => `$${value.toFixed(4)}`;
+const facts = (run: Pick<BenchRun, "result" | "metrics">): string =>
+  `${run.metrics === null ? "?" : usd4(run.metrics.usd)} · ${
+    run.result === null ? "?" : `${(run.result.durationMs / 1000).toFixed(1)}s`
+  }`;
+
+/**
+ * One run: an empty scratch folder, then the steps in order in the same folder (no reset between them),
+ * the last one again while `--until` fails, then `--check`. A step that does not succeed ends the run.
+ */
+function runOnce(ctx: RunContext, warmup: boolean, name: string): BenchRun {
+  const at = new Date().toISOString();
+  rmSync(ctx.scratch, { recursive: true, force: true });
+  mkdirSync(ctx.scratch, { recursive: true });
+  const { until, maxSteps } = ctx.args;
+  const multi = ctx.prompts.length > 1 || until !== null;
+  const steps: Array<BenchStepRun> = [];
+  let met = until === null;
+  for (;;) {
+    const prompt = ctx.prompts[Math.min(steps.length, ctx.prompts.length - 1)] as string;
+    const step = runStep(ctx, prompt);
+    steps.push(step);
+    if (multi) ctx.log(`  ${name} step ${String(steps.length)} · ${facts(step)}`);
+    if (runProblem(step.result, step.metrics, null) !== null) break;
+    if (steps.length < ctx.prompts.length) continue;
+    if (until === null) break;
+    met = shellCode(ctx, until) === 0;
+    if (met || steps.length >= maxSteps) break;
+  }
+  const { result, metrics } = sumSteps(steps);
+  const check =
+    ctx.args.check === null
+      ? null
+      : { command: ctx.args.check, code: shellCode(ctx, ctx.args.check) };
+  const problem = runProblem(
+    result,
+    metrics,
+    check,
+    until === null ? null : { met, steps: steps.length },
+  );
+  return {
+    sessionId: (steps[0] as BenchStepRun).sessionId,
+    at,
+    warmup,
+    ok: problem === null,
+    problem,
+    check,
+    result,
+    metrics,
+    ...(steps.length > 1 ? { steps } : {}),
+  };
+}
 
 /** `bench run`: snapshot, then warm-up and measured runs, each from the same files; saves the label. */
 export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) => void): number {
-  const prompt =
-    args.promptFile === null ? (args.prompt as string) : readFileSync(args.promptFile, "utf8");
+  const prompts = args.steps.map((step) =>
+    step.kind === "text" ? step.value : readFileSync(step.value, "utf8"),
+  );
   const top = gitTop(cwd);
   if (top === null && !args.inPlace) {
     throw new Error(
@@ -341,36 +391,36 @@ export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) =>
   const snapshot =
     top === null ? null : snapshotCommit(top, path.join(benchDir(args.name), "index.tmp"));
   const work = args.inPlace ? cwd : path.join(benchDir(args.name), "work");
-  const env = runEnv(process.env, args.env);
+  const scratch = path.join(benchDir(args.name), "scratch");
+  const env = runEnv(process.env, { CC_SPEND_BENCH_SCRATCH: scratch, ...args.env });
   const claudeArgs = [...(args.model === null ? [] : ["--model", args.model]), ...args.claudeArgs];
   const fingerprint: Fingerprint = {
     claudeVersion: claudeVersion(args.claude, env),
     mode: args.inPlace ? "in-place" : "worktree",
-    prompt: sha(prompt),
+    // one step without --until hashes as before, so earlier labels still compare
+    prompt: sha(prompts.join("\u0000") + (args.until === null ? "" : `\u0000until:${args.until}`)),
     tree: snapshot?.tree ?? null,
     args: claudeArgs,
     env: envFingerprint(env),
     files: configFiles(top),
   };
   const total = args.warmup + args.runs;
+  const stepsAtMost =
+    args.until === null ? prompts.length : Math.max(prompts.length, args.maxSteps);
   log(
-    `bench ${args.name} · ${args.label}: ${String(args.warmup)} warm-up + ${String(args.runs)} run(s) in ${work}, up to ${usd4(total * args.budget)} (--budget ${usd4(args.budget)} each)`,
+    `bench ${args.name} · ${args.label}: ${String(args.warmup)} warm-up + ${String(args.runs)} run(s) in ${work}, up to ${usd4(total * stepsAtMost * args.budget)} (--budget ${usd4(args.budget)} each step)`,
   );
-  const ctx: RunContext = { args, prompt, cwd: work, env, claudeArgs };
+  const ctx: RunContext = { args, prompts, cwd: work, scratch, env, claudeArgs, log };
   const runs: Array<BenchRun> = [];
   for (let i = 0; i < total; i++) {
     const warmup = i < args.warmup;
     if (!args.inPlace) resetWorktree(top as string, work, (snapshot as { commit: string }).commit);
-    const run = runOnce(ctx, warmup);
-    runs.push(run);
     const name = warmup
       ? `warm-up ${String(i + 1)}/${String(args.warmup)}`
       : `run ${String(i + 1 - args.warmup)}/${String(args.runs)}`;
-    const cost = run.metrics === null ? "?" : usd4(run.metrics.usd);
-    const time = run.result === null ? "?" : `${(run.result.durationMs / 1000).toFixed(1)}s`;
-    log(
-      `  ${name} · ${cost} · ${time} · ${run.problem === null ? "ok" : `dropped: ${run.problem}`}`,
-    );
+    const run = runOnce(ctx, warmup, name);
+    runs.push(run);
+    log(`  ${name} · ${facts(run)} · ${run.problem === null ? "ok" : `dropped: ${run.problem}`}`);
   }
   const replaced = listLabels(args.name).find((file) => file.label === args.label);
   saveLabel({
@@ -378,7 +428,7 @@ export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) =>
     name: args.name,
     label: args.label,
     createdAt: new Date().toISOString(),
-    prompt,
+    prompt: prompts.join("\n---\n"),
     fingerprint,
     runs,
   });

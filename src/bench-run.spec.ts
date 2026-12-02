@@ -45,9 +45,11 @@ fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({
   args, cwd: process.cwd(), prompt, parent: process.env.CLAUDE_CODE_SESSION_ID ?? null,
   extra: process.env.BENCH_X ?? null, leftover: fs.existsSync("made-by-run.txt"),
   edited: fs.existsSync("CLAUDE.md") ? fs.readFileSync("CLAUDE.md", "utf8") : null,
-  untracked: fs.existsSync("notes.txt"),
+  untracked: fs.existsSync("notes.txt"), scratch: process.env.CC_SPEND_BENCH_SCRATCH ?? null,
+  scratchFiles: process.env.CC_SPEND_BENCH_SCRATCH ? fs.readdirSync(process.env.CC_SPEND_BENCH_SCRATCH) : null,
 }) + "\\n");
-fs.writeFileSync("made-by-run.txt", "x");
+fs.appendFileSync("made-by-run.txt", "x");
+if (process.env.CC_SPEND_BENCH_SCRATCH) fs.writeFileSync(path.join(process.env.CC_SPEND_BENCH_SCRATCH, id), "");
 if (mode !== "notranscript") {
   const dir = path.join(process.env.FAKE_PROJECTS, "proj");
   fs.mkdirSync(dir, { recursive: true });
@@ -89,8 +91,9 @@ function args(over: Partial<BenchRunArgs> = {}): BenchRunArgs {
     kind: "run",
     name: "spec",
     label: "base",
-    prompt: "hello",
-    promptFile: null,
+    steps: [{ kind: "text", value: "hello" }],
+    until: null,
+    maxSteps: 10,
     runs: 2,
     warmup: 1,
     model: null,
@@ -181,13 +184,21 @@ describe("runBench", () => {
     expect(saved?.fingerprint.env).not.toHaveProperty("CLAUDE_CODE_SESSION_ID");
     expect(saved?.fingerprint.tree).toMatch(/^[0-9a-f]{40}$/);
     expect(saved?.runs[1]?.metrics?.tools).toEqual({ Read: 1 });
+    // one step: the label file and the log are as before multi-step runs
+    expect(saved?.runs[1]).not.toHaveProperty("steps");
+    expect(saved?.prompt).toBe("hello");
+    expect(log.some((line) => line.includes(" step "))).toBe(false);
 
     // again: same worktree path is reused, the label is replaced
     const again: Array<string> = [];
     writeFileSync(path.join(root, "prompt.md"), "from file");
     expect(
       runBench(
-        args({ promptFile: path.join(root, "prompt.md"), prompt: null, runs: 1, warmup: 0 }),
+        args({
+          steps: [{ kind: "file", value: path.join(root, "prompt.md") }],
+          runs: 1,
+          warmup: 0,
+        }),
         repo,
         (l) => again.push(l),
       ),
@@ -263,6 +274,142 @@ describe("runBench", () => {
     const { claudeVersion } = await fresh();
     expect(claudeVersion(claude, { ...process.env } as Record<string, string>)).toBeNull();
     expect(claudeVersion(path.join(root, "none"), {})).toBeNull();
+  });
+});
+
+describe("runBench with steps", () => {
+  it("each step a new session in the same folder, no reset between steps; scratch emptied per run", async () => {
+    const { runBench, benchDir, listLabels } = await fresh();
+    const scratch = path.join(benchDir("spec"), "scratch");
+    mkdirSync(scratch, { recursive: true });
+    writeFileSync(path.join(scratch, "stale"), "");
+    writeFileSync(path.join(root, "two.md"), "two");
+    const log: Array<string> = [];
+    const steps = [
+      { kind: "text", value: "one" },
+      { kind: "file", value: path.join(root, "two.md") },
+    ] as const;
+    expect(runBench(args({ steps, warmup: 0 }), repo, (line) => log.push(line))).toBe(0);
+    const seen = calls();
+    expect(seen.map((call) => call.prompt)).toEqual(["one", "two", "one", "two"]);
+    expect(new Set(seen.map((call) => call.cwd)).size).toBe(1);
+    expect(seen.map((call) => call.leftover)).toEqual([false, true, false, true]);
+    expect(seen.map((call) => call.scratch)).toEqual(Array(4).fill(scratch));
+    expect(seen.map((call) => (call.scratchFiles as Array<string>).length)).toEqual([0, 1, 0, 1]);
+    const ids = seen.map((call) => (call.args as Array<string>)[4]);
+    expect(new Set(ids).size).toBe(4);
+    expect(log[0]).toContain("up to $2.0000 (--budget $0.5000 each step)");
+    expect(log[1]).toMatch(/^ {2}run 1\/2 step 1 · \$0\.\d{4} · 1\.5s$/);
+    expect(log[2]).toMatch(/^ {2}run 1\/2 step 2 · /);
+    expect(log[3]).toMatch(/^ {2}run 1\/2 · \$0\.\d{4} · 3\.0s · ok$/);
+    const [saved] = listLabels("spec");
+    expect(saved?.prompt).toBe("one\n---\ntwo");
+    const [first] = saved?.runs ?? [];
+    expect(first?.steps?.map((step) => step.sessionId)).toEqual(ids.slice(0, 2));
+    expect(first?.sessionId).toBe(ids[0]);
+    expect(first?.result).toMatchObject({ turns: 2, durationMs: 3000, sessionId: ids[0] });
+    expect(first?.metrics?.tools).toEqual({ Read: 2 });
+  });
+
+  it("--until repeats the last step until it passes, up to --max-steps; a failed step ends the run", async () => {
+    const { runBench, listLabels } = await fresh();
+    const one = { warmup: 0, runs: 1, steps: [{ kind: "text", value: "go" }] } as const;
+    const log: Array<string> = [];
+    const until = 'test -d "$CC_SPEND_BENCH_SCRATCH" && test "$(cat made-by-run.txt)" = xxx';
+    expect(
+      runBench(args({ ...one, until, check: "test -f made-by-run.txt" }), repo, (l) => log.push(l)),
+    ).toBe(0);
+    expect(calls()).toHaveLength(3);
+    const met = listLabels("spec")[0]?.runs[0];
+    expect(met).toMatchObject({ ok: true, check: { code: 0 } });
+    expect(met?.steps).toHaveLength(3);
+    expect(log[3]).toMatch(/^ {2}run 1\/1 step 3 · \$0\.\d{4} · 1\.5s$/);
+
+    expect(
+      runBench(args({ ...one, label: "never", until: "false", maxSteps: 2 }), repo, (l) =>
+        log.push(l),
+      ),
+    ).toBe(1);
+    expect(calls()).toHaveLength(5);
+    expect(log.at(-2)).toContain("dropped: until not met after 2 steps");
+
+    // met at once: one step, so no steps key, but the step line shows
+    runBench(args({ ...one, label: "once", until: "true" }), repo, (l) => log.push(l));
+    expect(calls()).toHaveLength(6);
+    expect(listLabels("spec").find((l) => l.label === "once")?.runs[0]).not.toHaveProperty("steps");
+    expect(log.at(-3)).toMatch(/run 1\/1 step 1 · /);
+
+    vi.stubEnv("FAKE_MODE", "nojson");
+    const two = [
+      { kind: "text", value: "a" },
+      { kind: "text", value: "b" },
+    ] as const;
+    runBench(args({ ...one, label: "broken", steps: two }), repo, (l) => log.push(l));
+    expect(calls()).toHaveLength(7);
+    expect(log.at(-2)).toMatch(/run 1\/1 · \$0\.\d{4} · \? · dropped: no result JSON on stdout$/);
+  });
+
+  it("a label saved before multi-step runs still loads and compares", async () => {
+    const { runBench, compareBench, benchDir, listLabels } = await fresh();
+    mkdirSync(benchDir("spec"), { recursive: true });
+    const old = {
+      schemaVersion: 1,
+      name: "spec",
+      label: "old",
+      createdAt: "2026-11-26T10:00:00.000Z",
+      prompt: "hello",
+      fingerprint: {
+        claudeVersion: "2.1.999",
+        mode: "worktree",
+        prompt: "2cf24dba5fb0", // sha256("hello"), first 12 hex
+        tree: null,
+        args: [],
+        env: {},
+        files: {},
+      },
+      runs: [
+        {
+          sessionId: "s-old",
+          at: "2026-11-26T10:00:00.000Z",
+          warmup: false,
+          ok: true,
+          problem: null,
+          check: null,
+          result: {
+            subtype: "success",
+            isError: false,
+            durationMs: 1500,
+            apiMs: 700,
+            ttftMs: null,
+            turns: 1,
+            costUsd: 0.01,
+            denials: 0,
+            terminalReason: null,
+            sessionId: "s-old",
+          },
+          metrics: {
+            usd: 0.0141,
+            tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 1000 },
+            byModel: { "claude-haiku-5-5": 0.0141 },
+            bySkill: {},
+            subagentUsd: 0,
+            firstContext: 1010,
+            peakContext: 1010,
+            tools: { Read: 1 },
+            toolResultChars: 0,
+            compactions: 0,
+            unpricedTurns: 0,
+          },
+        },
+      ],
+    };
+    writeFileSync(path.join(benchDir("spec"), "old.json"), JSON.stringify(old));
+    expect(listLabels("spec").map((l) => l.label)).toEqual(["old"]);
+    runBench(args({ label: "new", warmup: 0, runs: 1 }), repo, () => undefined);
+    const text = compareBench({ kind: "compare", name: "spec", a: "old", b: "new", json: false });
+    expect(text).toContain("bench spec: old (1 run) → new (1 run)");
+    expect(text).not.toContain("not comparable");
+    expect(text).not.toMatch(/changed: .*prompt/);
   });
 });
 

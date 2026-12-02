@@ -6,12 +6,19 @@ import { contextTokens, parseCompaction, parseTurn, priceTurn } from "./transcri
 export const BENCH_SCHEMA = 1;
 const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
+/** One step of a run: a prompt given inline (`--prompt`) or the path of a file (`--prompt-file`). */
+export interface BenchStep {
+  readonly kind: "text" | "file";
+  readonly value: string;
+}
+
 export interface BenchRunArgs {
   readonly kind: "run";
   readonly name: string;
   readonly label: string;
-  readonly prompt: string | null;
-  readonly promptFile: string | null;
+  readonly steps: ReadonlyArray<BenchStep>; // in the order given; each one a new session
+  readonly until: string | null; // repeat the last step while this command exits ≠ 0
+  readonly maxSteps: number; // steps per run at most, with --until
   readonly runs: number;
   readonly warmup: number;
   readonly model: string | null;
@@ -52,8 +59,9 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
     return { kind: "compare", name, a: labels[0] ?? null, b: labels[1] ?? null, json };
   }
   let label: string | null = null;
-  let prompt: string | null = null;
-  let promptFile: string | null = null;
+  const steps: Array<BenchStep> = [];
+  let until: string | null = null;
+  let maxSteps: number | null = null;
   let runs = 3;
   let warmup = 1;
   let model: string | null = null;
@@ -74,8 +82,11 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
       claudeArgs = rest.slice(i + 1);
       break;
     } else if (arg === "--label") label = value();
-    else if (arg === "--prompt") prompt = value();
-    else if (arg === "--prompt-file") promptFile = value();
+    else if (arg === "--prompt" || arg === "--prompt-file") {
+      const step = value();
+      if (step === "") return `${arg} needs a value`;
+      steps.push({ kind: arg === "--prompt" ? "text" : "file", value: step });
+    } else if (arg === "--until") until = value();
     else if (arg === "--model") model = value();
     else if (arg === "--check") check = value();
     else if (arg === "--claude") claude = value();
@@ -84,6 +95,9 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
       const n = int(value(), 1, 20);
       if (n === null) return "--runs needs a whole number from 1 to 20";
       runs = n;
+    } else if (arg === "--max-steps") {
+      maxSteps = int(value(), 1, 50);
+      if (maxSteps === null) return "--max-steps needs a whole number from 1 to 50";
     } else if (arg === "--warmup") {
       const n = int(value(), 0, 5);
       if (n === null) return "--warmup needs a whole number from 0 to 5";
@@ -102,16 +116,20 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
   if (label === null || !NAME_RE.test(label)) {
     return "bench run needs --label: lowercase letters, digits, . _ - (up to 64)";
   }
-  if ((prompt === null || prompt === "") === (promptFile === null || promptFile === "")) {
-    return "bench run needs one of --prompt <text> or --prompt-file <path>";
+  if (steps.length === 0) {
+    return "bench run needs --prompt <text> or --prompt-file <path> (repeat for steps)";
   }
-  if (model === "" || check === "" || claude === "") return "a flag is missing its value";
+  if (maxSteps !== null && until === null) return "--max-steps needs --until";
+  if (model === "" || check === "" || claude === "" || until === "") {
+    return "a flag is missing its value";
+  }
   return {
     kind: "run",
     name,
     label,
-    prompt,
-    promptFile,
+    steps,
+    until,
+    maxSteps: maxSteps ?? 10,
     runs,
     warmup,
     model,
@@ -284,8 +302,85 @@ export function parseResult(stdout: string): ResultFacts | null {
   return null;
 }
 
-export interface BenchRun {
+/** One step of a run: its own session. */
+export interface BenchStepRun {
   readonly sessionId: string;
+  readonly result: ResultFacts | null;
+  readonly metrics: TranscriptMetrics | null;
+}
+
+const total = <T>(items: ReadonlyArray<T>, pick: (item: T) => number): number =>
+  items.reduce((sum, item) => sum + pick(item), 0);
+
+function merged<T>(
+  items: ReadonlyArray<T>,
+  pick: (item: T) => Readonly<Record<string, number>>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const item of items)
+    for (const [key, value] of Object.entries(pick(item))) add(out, key, value);
+  return out;
+}
+
+function sumResults(results: ReadonlyArray<ResultFacts>): ResultFacts {
+  const first = results[0] as ResultFacts;
+  const ended = results.find((r) => r.subtype !== "success" || r.isError) ?? first;
+  return {
+    subtype: ended.subtype,
+    isError: ended.isError,
+    durationMs: total(results, (r) => r.durationMs),
+    apiMs: total(results, (r) => r.apiMs),
+    ttftMs: first.ttftMs,
+    turns: total(results, (r) => r.turns),
+    costUsd: total(results, (r) => r.costUsd),
+    denials: total(results, (r) => r.denials),
+    terminalReason: ended.terminalReason,
+    sessionId: first.sessionId,
+  };
+}
+
+function sumMetrics(all: ReadonlyArray<TranscriptMetrics>): TranscriptMetrics {
+  return {
+    usd: total(all, (m) => m.usd),
+    tokens: {
+      input: total(all, (m) => m.tokens.input),
+      output: total(all, (m) => m.tokens.output),
+      cacheRead: total(all, (m) => m.tokens.cacheRead),
+      cacheWrite: total(all, (m) => m.tokens.cacheWrite),
+    },
+    byModel: merged(all, (m) => m.byModel),
+    bySkill: merged(all, (m) => m.bySkill),
+    subagentUsd: total(all, (m) => m.subagentUsd),
+    firstContext: (all[0] as TranscriptMetrics).firstContext,
+    peakContext: Math.max(...all.map((m) => m.peakContext)),
+    tools: merged(all, (m) => m.tools),
+    toolResultChars: total(all, (m) => m.toolResultChars),
+    compactions: total(all, (m) => m.compactions),
+    unpricedTurns: total(all, (m) => m.unpricedTurns),
+  };
+}
+
+/**
+ * A multi-step run as one: counts, time, $ and tokens add up; first context, ttft and session are step 1's;
+ * peak context is the largest; the end is the first step that did not succeed. A step without a result
+ * (or transcript) leaves the run without one.
+ */
+export function sumSteps(steps: ReadonlyArray<BenchStepRun>): {
+  readonly result: ResultFacts | null;
+  readonly metrics: TranscriptMetrics | null;
+} {
+  const results = steps.map((step) => step.result);
+  const metrics = steps.map((step) => step.metrics);
+  return {
+    result: results.includes(null) ? null : sumResults(results as ReadonlyArray<ResultFacts>),
+    metrics: metrics.includes(null)
+      ? null
+      : sumMetrics(metrics as ReadonlyArray<TranscriptMetrics>),
+  };
+}
+
+export interface BenchRun {
+  readonly sessionId: string; // step 1's
   readonly at: string; // ISO start
   readonly warmup: boolean;
   readonly ok: boolean; // counted by compare: success, no denial, check passed, transcript found
@@ -293,6 +388,7 @@ export interface BenchRun {
   readonly check: { readonly command: string; readonly code: number } | null;
   readonly result: ResultFacts | null;
   readonly metrics: TranscriptMetrics | null;
+  readonly steps?: ReadonlyArray<BenchStepRun>; // only when the run took more than one step
 }
 
 export interface Fingerprint {
@@ -320,12 +416,14 @@ export function runProblem(
   result: ResultFacts | null,
   metrics: TranscriptMetrics | null,
   check: { readonly code: number } | null,
+  until: { readonly met: boolean; readonly steps: number } | null = null,
 ): string | null {
   if (result === null) return "no result JSON on stdout";
   if (result.subtype !== "success") return `ended with ${result.subtype}`;
   if (result.isError) return `ended with an error (${result.terminalReason ?? "no reason given"})`;
   if (result.denials > 0) return `${String(result.denials)} permission denial(s)`;
   if (metrics === null) return "no transcript for the session";
+  if (until !== null && !until.met) return `until not met after ${String(until.steps)} steps`;
   if (check !== null && check.code !== 0) return `check failed (exit ${String(check.code)})`;
   return null;
 }

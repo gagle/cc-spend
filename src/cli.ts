@@ -32,10 +32,11 @@ Operations:
                     what to fix next. Weeks start and end by themselves. --all (every week),
                     --month (month by month), --days <N> (next length), --json, --account <key>
   bench run <name>  Run one prompt headless (claude -p) under a label and keep every metric: $, tokens,
-                    context, tools, skills, time. --label <l> --prompt <text> | --prompt-file <path>,
-                    --runs <N> (3), --warmup <N> (1), --model <m>, --budget <$> (2 per run),
-                    --check "<cmd>" (must pass), --env NAME=value, --claude <path>, --in-place,
-                    -- <claude args>
+                    context, tools, skills, time. --label <l> --prompt <text> | --prompt-file <path>
+                    (repeat for steps: each a new session in the same folder, summed), --until "<cmd>"
+                    (repeat the last step until it passes), --max-steps <N> (10), --runs <N> (3),
+                    --warmup <N> (1), --model <m>, --budget <$> (2 per step), --check "<cmd>" (must
+                    pass), --env NAME=value, --claude <path>, --in-place, -- <claude args>
   bench compare <name> [<a> <b>]
                     Did the change consume less? Medians, Δ, what changed, verdict. --json
   repeats [period]  Tool calls the model repeated (same or same shape): count, est. $, the inputs that

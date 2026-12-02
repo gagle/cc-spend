@@ -1,20 +1,23 @@
 # `bench`: did a change consume less?
 
-`bench run` runs one prompt headless (`claude -p`) under a label and keeps every metric of every run.
+`bench run` runs a prompt, or ordered prompt steps, headless (`claude -p`) under a label and keeps
+every metric of every run.
 `bench compare` puts two labels side by side and says whether the change consumes less. The change is
 anything a run reads: a skill, CLAUDE.md, rules, settings, hooks, MCP servers, env vars, claude args.
 Code: `src/bench.ts` (pure: args, metrics, comparison, render), `src/bench-run.ts` (git, spawn, files).
 
 ```
-bench run <name> --label <l> --prompt <text> | --prompt-file <path>
+bench run <name> --label <l> (--prompt <text> | --prompt-file <path>)…  [--until "<cmd>" [--max-steps <n>]]
   │
   ├─ snapshot: one commit of the whole working copy (tracked edits + untracked, ignored left out),
   │            built in a throwaway index; the user's index, branch and files are not touched
   ├─ fingerprint: claude --version, prompt hash, git tree, claude args, env, user config hashes
-  ├─ per run (warm-ups first): reset the bench worktree to the snapshot
-  │     └─ claude -p --output-format json --session-id <uuid> --max-budget-usd <budget> [args]
-  │           prompt on stdin; result JSON from stdout; transcript by session id
-  ├─ --check "<cmd>" in the same folder after the run
+  ├─ per run (warm-ups first): reset the bench worktree to the snapshot, empty the scratch folder
+  │     ├─ per step: claude -p --output-format json --session-id <uuid> --max-budget-usd <budget> [args]
+  │     │     prompt on stdin; result JSON from stdout; transcript by session id
+  │     ├─ --until "<cmd>" ≠ 0 → the last step again (up to --max-steps)
+  │     └─ steps summed into the run (sumSteps)
+  ├─ --check "<cmd>" in the same folder after the last step
   └─ ~/.config/cc-spend/bench/<name>/<label>.json   (a later run of the label replaces it)
 
 bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
@@ -30,6 +33,20 @@ bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
   in the worktree, and project memory (`~/.claude/projects/<folder>/memory`) follows the folder: a
   `--check` that needs dependencies must install them.
 - **`--in-place`**: runs in the current folder with nothing reset. For prompts that do not edit files.
+- **Steps**: repeat `--prompt` / `--prompt-file` for ordered steps. Each step is a new headless session
+  in the same folder; nothing is reset between steps, so step 2 sees what step 1 wrote. `--until "<cmd>"`
+  runs in the run's folder after the given steps and repeats the last step while it exits ≠ 0, up to
+  `--max-steps` steps in all (1 to 50, default 10, only with `--until`). More given steps than
+  `--max-steps`: all run, `--until` is checked once. A step that does not succeed ends the run; a run
+  whose `--until` never passed does not count (`until not met after <n> steps`).
+- **Scratch** (`CC_SPEND_BENCH_SCRATCH`): `~/.config/cc-spend/bench/<name>/scratch`, emptied before each
+  run, outside the worktree, for files a run makes but must not leave in the repo (e.g. a nested git
+  repository that `clean -fdx` skips). `--env` wins over it.
+- **Label sums** (`sumSteps`): a multi-step run's `result` and `metrics` are the sums of its steps
+  ($, tokens, turns, tool calls, durations); `first context`, TTFT and the session id are step 1's,
+  `peak context` is the largest step's, and the result subtype / error is the first step that did not
+  succeed. The label JSON keeps every step under `steps`. One step without `--until` hashes the prompt as
+  before, so earlier labels still compare.
 - **Warm-up** (`--warmup`, default 1): runs whose numbers are kept but never compared. Measured: two
   identical runs, the second read 8.3k tokens from the first's prompt cache and cost 37% less. Even after
   a warm-up the cache state varies, so `context sent tok` (input + cache read + cache write) is the
@@ -37,10 +54,10 @@ bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
 - **Env**: the child gets this process's env plus `--env`, minus the parent session's own variables
   (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_*`, `CLAUDE_CODE_MESSAGING_*`, …: `SESSION_VARS`). A shell
   alias around `claude` (a proxy wrapper, extra env) is not seen: pass `--claude <path>` and `--env`.
-- **`--budget`** (default $2) goes to `--max-budget-usd` per run; the first line prints the most the
-  whole bench can cost.
+- **`--budget`** (default $2) goes to `--max-budget-usd` per step; the first line prints the most the
+  whole bench can cost (runs × most steps × budget).
 - A run **counts** (`runProblem`) when the result is `success`, nothing was denied, the transcript was
-  found and `--check` exited 0. Headless runs cannot answer a permission prompt: pass a permission mode
+  found, `--until` passed and `--check` exited 0. Headless runs cannot answer a permission prompt: pass a permission mode
   after `--`.
 
 ## Metrics (`METRICS`)

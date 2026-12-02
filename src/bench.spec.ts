@@ -11,6 +11,7 @@ import {
   parseResult,
   renderComparison,
   runProblem,
+  sumSteps,
   type TranscriptMetrics,
   transcriptMetrics,
 } from "./bench.js";
@@ -47,8 +48,9 @@ describe("parseBenchArgs", () => {
       kind: "run",
       name: "spec",
       label: "base",
-      prompt: "hi",
-      promptFile: null,
+      steps: [{ kind: "text", value: "hi" }],
+      until: null,
+      maxSteps: 10,
       runs: 3,
       warmup: 1,
       model: null,
@@ -67,6 +69,14 @@ describe("parseBenchArgs", () => {
         "new",
         "--prompt-file",
         "p.md",
+        "--prompt",
+        "go on",
+        "--prompt-file",
+        "q.md",
+        "--until",
+        "pnpm test",
+        "--max-steps",
+        "4",
         "--runs",
         "5",
         "--warmup",
@@ -87,7 +97,13 @@ describe("parseBenchArgs", () => {
         "--label",
       ]),
     ).toMatchObject({
-      promptFile: "p.md",
+      steps: [
+        { kind: "file", value: "p.md" },
+        { kind: "text", value: "go on" },
+        { kind: "file", value: "q.md" },
+      ],
+      until: "pnpm test",
+      maxSteps: 4,
       runs: 5,
       warmup: 0,
       model: "haiku",
@@ -107,9 +123,22 @@ describe("parseBenchArgs", () => {
     expect(parseBenchArgs(["run", "Bad Name"])).toMatch(/needs a name/);
     expect(run("--prompt", "x")).toMatch(/needs --label/);
     expect(run("--label", "UP", "--prompt", "x")).toMatch(/needs --label/);
-    expect(run("--label", "a")).toMatch(/one of --prompt/);
-    expect(run("--label", "a", "--prompt", "x", "--prompt-file", "f")).toMatch(/one of --prompt/);
-    expect(run("--label", "a", "--prompt", "")).toMatch(/one of --prompt/);
+    expect(run("--label", "a")).toBe(
+      "bench run needs --prompt <text> or --prompt-file <path> (repeat for steps)",
+    );
+    expect(run("--label", "a", "--prompt", "")).toBe("--prompt needs a value");
+    expect(run("--label", "a", "--prompt", "x", "--prompt-file")).toBe(
+      "--prompt-file needs a value",
+    );
+    expect(run("--label", "a", "--prompt", "x", "--max-steps", "3")).toBe(
+      "--max-steps needs --until",
+    );
+    for (const bad of ["0", "51", "2.5"]) {
+      expect(run("--label", "a", "--prompt", "x", "--until", "t", "--max-steps", bad)).toMatch(
+        /--max-steps needs a whole number/,
+      );
+    }
+    expect(run("--label", "a", "--prompt", "x", "--until", "")).toBe("a flag is missing its value");
     expect(run("--label", "a", "--runs", "0")).toMatch(/--runs/);
     expect(run("--label", "a", "--runs", "1.5")).toMatch(/--runs/);
     expect(run("--label", "a", "--warmup", "9")).toMatch(/--warmup/);
@@ -302,6 +331,92 @@ describe("runProblem", () => {
     expect(runProblem(okResult, null, null)).toBe("no transcript for the session");
     expect(runProblem(okResult, m, { code: 3 })).toBe("check failed (exit 3)");
     expect(runProblem(okResult, m, { code: 0 })).toBeNull();
+    expect(runProblem(okResult, m, { code: 0 }, { met: false, steps: 4 })).toBe(
+      "until not met after 4 steps",
+    );
+    expect(runProblem(okResult, m, { code: 0 }, { met: true, steps: 4 })).toBeNull();
+  });
+});
+
+describe("sumSteps", () => {
+  const ok = okResult as NonNullable<typeof okResult>;
+  const step = (
+    result: typeof okResult,
+    m: TranscriptMetrics | null,
+    sessionId = "s",
+  ): { sessionId: string; result: typeof okResult; metrics: TranscriptMetrics | null } => ({
+    sessionId,
+    result,
+    metrics: m,
+  });
+
+  it("adds counts, time, $ and tokens; step 1's first context and ttft; the peak is the largest", () => {
+    const sum = sumSteps([
+      step(
+        { ...ok, durationMs: 1000, apiMs: 400, ttftMs: 50, turns: 2, costUsd: 0.1, sessionId: "a" },
+        metrics(1, { firstContext: 9000, peakContext: 12_000, bySkill: { spec: 0.5 } }),
+      ),
+      step(
+        { ...ok, durationMs: 3000, apiMs: 600, ttftMs: 80, turns: 3, costUsd: 0.2, denials: 1 },
+        metrics(2, {
+          byModel: { "claude-opus-5-5": 2 },
+          bySkill: { spec: 0.25 },
+          subagentUsd: 0.5,
+          firstContext: 11_000,
+          peakContext: 40_000,
+          tools: { Read: 1, Edit: 4 },
+          compactions: 1,
+          unpricedTurns: 2,
+        }),
+      ),
+    ]);
+    expect(sum.result).toEqual({
+      ...ok,
+      durationMs: 4000,
+      apiMs: 1000,
+      ttftMs: 50,
+      turns: 5,
+      costUsd: 0.1 + 0.2,
+      denials: 1,
+      sessionId: "a",
+    });
+    expect(sum.metrics).toEqual({
+      usd: 3,
+      tokens: { input: 20, output: 200, cacheRead: 2000, cacheWrite: 1000 },
+      byModel: { "claude-haiku-5-5": 1, "claude-opus-5-5": 2 },
+      bySkill: { spec: 0.75 },
+      subagentUsd: 0.5,
+      firstContext: 9000,
+      peakContext: 40_000,
+      tools: { Read: 3, Edit: 4 },
+      toolResultChars: 3000,
+      compactions: 1,
+      unpricedTurns: 2,
+    });
+  });
+
+  it("one step is itself; the first step that did not succeed names the end; a missing part is null", () => {
+    expect(sumSteps([step(ok, metrics(1))])).toEqual({ result: ok, metrics: metrics(1) });
+    const failed = sumSteps([
+      step(ok, metrics(1)),
+      step({ ...ok, isError: true, terminalReason: "api_error" }, metrics(1)),
+      step({ ...ok, subtype: "error_max_turns" }, metrics(1)),
+    ]).result;
+    expect(failed).toMatchObject({
+      subtype: "success",
+      isError: true,
+      terminalReason: "api_error",
+    });
+    expect(sumSteps([step(ok, metrics(1)), step(null, metrics(1))])).toEqual({
+      result: null,
+      metrics: metrics(2, {
+        tokens: { input: 20, output: 200, cacheRead: 2000, cacheWrite: 1000 },
+        byModel: { "claude-haiku-5-5": 2 },
+        tools: { Read: 4 },
+        toolResultChars: 3000,
+      }),
+    });
+    expect(sumSteps([step(ok, null), step(ok, metrics(1))]).metrics).toBeNull();
   });
 });
 
