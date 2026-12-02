@@ -97,6 +97,47 @@ trend: a habit that got worse than last week moves to the top of `insights`
 and of the statusline tip (`▲ up on last week`). `--all` lists every week,
 `--month` shows month by month, `--days 14` changes the length.
 
+## Measured, not guessed
+
+Every number here comes from `cc-spend bench`: the same prompt, run 3 to 5
+times per arm, each run in a fresh git worktree, default Claude Code (no
+proxy), Claude Code 2.1.331, 2026-11-26 to 2026-12-02. A claim needs the
+verdict `consumes less` (outside the run-to-run spread). No test has reached
+it yet, so this section makes no savings claim. The results so far:
+
+| Test                                                               | Model         | n   | Δ $ (median)          | Δ context sent | Verdict                         |
+| ------------------------------------------------------------------ | ------------- | --- | --------------------- | -------------- | ------------------------------- |
+| `/spec` (plan + task sessions) vs one direct prompt, 5-file change | Opus 5.5      | 3+3 | +158% ($0.86 → $2.23) | +135%          | costs more                      |
+| R1: three Explore subagents forced to Sonnet                       | Opus 5.5 main | 5+5 | −29% (subagents −54%) | −12%           | no clear change (spread ±$0.11) |
+| R12: CLAUDE.md cut from 4590 to 2313 bytes                         | Sonnet 5.5    | 3+3 | −43%                  | −1.7%          | no clear change (spread ±$0.02) |
+
+- `/spec`: tests passed in every run of both arms. For a change this small,
+  the plan step alone costs about as much as the whole direct run. Not tested
+  yet: a change too large for one session.
+- R1 and R12 point the right way, but the run-to-run spread is larger than
+  the gain, so they stay unproven.
+
+| Rule | Predicted                                      | Measured                                                |
+| ---- | ---------------------------------------------- | ------------------------------------------------------- |
+| R12  | −569 tokens first context (bytes ÷ 4)          | −840 tokens: markdown runs about 2.7 bytes per token    |
+| R1   | −50% on subagent $ (Sonnet bills half of Opus) | −54% on subagent $; −29% total, 0.70 of the predicted $ |
+
+Reproduce it (one bench folder per test, run from the repo; `--check` must
+pass for a run to count):
+
+```sh
+cc-spend bench run spec-vs-direct --label direct --prompt "<request>" \
+  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
+  -- --permission-mode bypassPermissions
+cc-spend bench run spec-vs-direct --label spec --prompt "/spec <request>" \
+  --prompt "Follow the main.md of the only spec folder under <scratch>: run the next task, then stop." \
+  --until 'node <spec-tool.mjs> --spec "$(ls -d "$CC_SPEND_BENCH_SCRATCH"/*/ | head -1)" resume | grep -q "Spec done"' \
+  --max-steps 12 --env SPEC_HOME=<scratch> \
+  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
+  -- --permission-mode bypassPermissions
+cc-spend bench compare spec-vs-direct direct spec
+```
+
 ## What `insights` checks
 
 Each finding comes with its $ over the last 7 days (`--month` for 30), the
