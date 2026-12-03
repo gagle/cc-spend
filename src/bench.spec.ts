@@ -786,7 +786,13 @@ describe("compareLabels", () => {
     );
     const c = compareLabels(a, b);
     expect(c.verdict).toBe("less");
-    expect(c.a).toEqual({ label: "base", counted: 2, dropped: 1 });
+    expect(c.a).toEqual({
+      label: "base",
+      counted: 2,
+      dropped: 1,
+      claude: "2.1.331",
+      models: ["haiku-5-5"],
+    });
     expect(c.rows[0]).toMatchObject({ key: "usd", a: 1.05, b: 0.51 });
     expect(c.tools.map((row) => row.key)).toEqual(["Read", "Bash", "Grep"]);
     expect(c.skills.map((row) => row.key)).toEqual(["spec", "b", "c"]);
@@ -794,6 +800,9 @@ describe("compareLabels", () => {
     expect(c.why).toBe("$ −$0.5400 (−51%)");
     const text = renderComparison(c).join("\n");
     expect(text).toContain("bench spec: base (2 runs, 1 dropped) → skill (2 runs)");
+    expect(text).toContain(
+      "ran: base on claude 2.1.331, haiku-5-5 · skill on claude 2.1.331, haiku-5-5",
+    );
     expect(text).toContain("verdict: consumes less: $ −$0.5400 (−51%)");
     expect(text).toContain("changed: ~/.claude/skills");
     expect(text).toMatch(/tool calls +base +skill/);
@@ -829,6 +838,11 @@ describe("compareLabels", () => {
 
     const none = compareLabels(label("a", []), label("b", [run(1)]));
     expect(none).toMatchObject({ verdict: "no-runs", rows: [] });
+    const unknown = compareLabels(
+      label("a", [], fp({ claudeVersion: null })),
+      label("b", [run(1)]),
+    );
+    expect(renderComparison(unknown).join("\n")).toContain("ran: a on claude ?, no model");
     expect(renderComparison(none).join("\n")).toContain("verdict: nothing to compare");
   });
 

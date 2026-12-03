@@ -540,6 +540,10 @@ describe("fingerprint helpers", () => {
     expect(hashPath(dir)).toBe(before);
     writeFileSync(path.join(dir, "big.bin"), Buffer.alloc(300 * 1024, 1)); // same size: unseen
     expect(hashPath(dir)).toBe(before);
+    mkdirSync(path.join(dir, ".state"));
+    writeFileSync(path.join(dir, ".state", "run.json"), "{}"); // tool state: unseen
+    writeFileSync(path.join(dir, "manifest.json"), "{}"); // sync timestamps: unseen
+    expect(hashPath(dir)).toBe(before);
     writeFileSync(path.join(dir, "small.md"), "y");
     expect(hashPath(dir)).not.toBe(before);
   });
@@ -660,16 +664,22 @@ describe("bench suite", () => {
     expect(out.report).toContain("bench suite s: $ per run by task complexity");
     expect(out.report).toContain("legend: d base.direct");
 
-    // same fingerprint and recipe: topped up to 3, only the missing round runs
+    // same setup (a new Claude Code session's PID is no part of it): topped up to 3, only the missing round runs
     writeFileSync(logFile, "");
+    vi.stubEnv("CLAUDE_PID", "4242");
     expect(runSuite(suite({ runs: 3, cases: ["c2"] }), () => undefined, assets).code).toBe(0);
+    vi.unstubAllEnvs();
     expect(calls()).toHaveLength(1);
     expect(listLabels("s.c2")[0]?.runs).toHaveLength(3);
-    // another model: a new recipe, so the label starts again
+    // another model: refused, the saved runs stay
     writeFileSync(logFile, "");
-    runSuite(suite({ runs: 1, cases: ["c2"], model: "opus" }), () => undefined, assets);
-    expect(calls()).toHaveLength(1);
-    expect(listLabels("s.c2")[0]?.runs).toHaveLength(1);
+    expect(() =>
+      runSuite(suite({ runs: 1, cases: ["c2"], model: "opus" }), () => undefined, assets),
+    ).toThrow(
+      "bench s.c2 label base.direct was saved with another setup (claude args: --model sonnet → --model opus · bench flags): pick another --label, or delete ",
+    );
+    expect(readFileSync(logFile, "utf8")).toBe("");
+    expect(listLabels("s.c2")[0]?.runs).toHaveLength(3);
 
     expect(
       JSON.parse(

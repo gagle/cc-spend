@@ -1,7 +1,7 @@
 // `bench curve`: cost by task complexity, one series per label, from the labels a `bench suite` saved.
 // Pure: points from labels, a text table, an ASCII chart and a Mermaid xychart.
 
-import { type BenchLabel, median } from "./bench.js";
+import { type BenchLabel, median, modelsOf } from "./bench.js";
 
 /** One graded task of the suite (`assets/bench/cases.json`). */
 export interface SuiteCase {
@@ -25,6 +25,9 @@ export interface CurvePoint {
   readonly max: number;
   readonly turns: number;
   readonly peak: number; // largest single request, tokens
+  readonly seconds: number; // wall time
+  readonly claude: string; // Claude Code version
+  readonly models: ReadonlyArray<string>; // models the counted runs billed, `claude-` cut
 }
 
 export function curvePoints(
@@ -51,6 +54,9 @@ export function curvePoints(
           max: Math.max(...usd),
           turns: median(counted.map(({ result }) => result.turns)),
           peak: median(counted.map(({ metrics }) => metrics.peakContext)),
+          seconds: median(counted.map(({ result }) => result.durationMs / 1000)),
+          claude: label.fingerprint.claudeVersion ?? "?",
+          models: modelsOf(counted.map(({ metrics }) => metrics.byModel)),
         },
       ];
     }),
@@ -128,6 +134,12 @@ export function renderCurve(
   };
   const lines = [
     `bench suite ${name}: $ per run by task complexity (median, min-max, counted runs)`,
+    `claude ${unique(points.map((p) => p.claude)).join(", ")} · models: ${labels
+      .map(
+        (label) =>
+          `${label} ${unique(points.filter((p) => p.label === label).flatMap((p) => p.models)).join(" + ")}`,
+      )
+      .join(" · ")}`,
     "",
   ];
   lines.push(
@@ -162,12 +174,16 @@ export function renderCurve(
   }
   lines.push(
     ...grid([
-      ["case", "turns · peak context", ...labels],
+      ["case", "turns · peak context · wall time", ...labels],
       ...cases.map((id) => [
         id,
         "",
         ...labels.map((label) =>
-          cell(id, label, (p) => `${String(Math.round(p.turns))} · ${kTok(p.peak)}`),
+          cell(
+            id,
+            label,
+            (p) => `${String(Math.round(p.turns))} · ${kTok(p.peak)} · ${p.seconds.toFixed(0)}s`,
+          ),
         ),
       ]),
     ]),

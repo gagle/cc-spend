@@ -724,10 +724,19 @@ export interface MetricRow {
 
 export type Verdict = "less" | "more" | "noise" | "not-comparable" | "no-runs";
 
+/** One label in a comparison: its counted and dropped runs, and what ran them. */
+export interface Side {
+  readonly label: string;
+  readonly counted: number;
+  readonly dropped: number;
+  readonly claude: string | null;
+  readonly models: ReadonlyArray<string>;
+}
+
 export interface Comparison {
   readonly name: string;
-  readonly a: { readonly label: string; readonly counted: number; readonly dropped: number };
-  readonly b: { readonly label: string; readonly counted: number; readonly dropped: number };
+  readonly a: Side;
+  readonly b: Side;
   readonly rows: ReadonlyArray<MetricRow>;
   readonly tools: ReadonlyArray<MetricRow>; // median calls per tool, largest first
   readonly skills: ReadonlyArray<MetricRow>; // median $ per skill / MCP server
@@ -737,6 +746,26 @@ export interface Comparison {
 }
 
 /** Fingerprint entries whose values differ between two labels, as readable names. */
+// Variables that tie a process to the Claude Code session that started it. A bench started from inside a
+// session must not hand them on (the run is a session of its own), and they are no part of the setup.
+export const SESSION_VARS: ReadonlyArray<string> = [
+  "CLAUDE_PID",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_EXECPATH",
+];
+
+/** The models some runs billed, sorted, `claude-` cut. */
+export const modelsOf = (
+  byModel: ReadonlyArray<Readonly<Record<string, number>>>,
+): ReadonlyArray<string> =>
+  [...new Set(byModel.flatMap((m) => Object.keys(m)))].sort().map((m) => m.replace(/^claude-/, ""));
+
 export function fingerprintDiff(
   a: Fingerprint,
   b: Fingerprint,
@@ -756,7 +785,8 @@ export function fingerprintDiff(
   if (a.args.join("\u0000") !== b.args.join("\u0000")) {
     out.push(`claude args: ${a.args.join(" ") || "(none)"} → ${b.args.join(" ") || "(none)"}`);
   }
-  for (const key of [...new Set([...Object.keys(a.env), ...Object.keys(b.env)])].sort()) {
+  const envKeys = [...new Set([...Object.keys(a.env), ...Object.keys(b.env)])];
+  for (const key of envKeys.filter((k) => !SESSION_VARS.includes(k)).sort()) {
     const from = a.env[key] ?? "(unset)";
     const to = b.env[key] ?? "(unset)";
     if (from !== to) out.push(`env ${key}: ${from} → ${to}`);
@@ -805,11 +835,18 @@ export function compareLabels(
     label.runs.filter((run) => !run.warmup && !run.ok).length;
   const ra = counted(a);
   const rb = counted(b);
+  const side = (label: BenchLabel, runs: ReadonlyArray<BenchRun>): Side => ({
+    label: label.label,
+    counted: runs.length,
+    dropped: dropped(label),
+    claude: label.fingerprint.claudeVersion,
+    models: modelsOf(runs.flatMap((run) => (run.metrics === null ? [] : [run.metrics.byModel]))),
+  });
   const changed = fingerprintDiff(a.fingerprint, b.fingerprint, repoFiles);
   const head = {
     name: a.name,
-    a: { label: a.label, counted: ra.length, dropped: dropped(a) },
-    b: { label: b.label, counted: rb.length, dropped: dropped(b) },
+    a: side(a, ra),
+    b: side(b, rb),
     changed,
   };
   if (ra.length === 0 || rb.length === 0) {
@@ -921,7 +958,13 @@ export function renderComparison(c: Comparison): ReadonlyArray<string> {
     `${side.label} (${String(side.counted)} run${side.counted === 1 ? "" : "s"}${
       side.dropped > 0 ? `, ${String(side.dropped)} dropped` : ""
     })`;
-  const lines = [`bench ${c.name}: ${runs(c.a)} → ${runs(c.b)}`, ""];
+  const ranOn = (side: Side): string =>
+    `${side.label} on claude ${side.claude ?? "?"}, ${side.models.join(" + ") || "no model"}`;
+  const lines = [
+    `bench ${c.name}: ${runs(c.a)} → ${runs(c.b)}`,
+    `ran: ${ranOn(c.a)} · ${ranOn(c.b)}`,
+    "",
+  ];
   const table = (title: string, rows: ReadonlyArray<MetricRow>): void => {
     if (rows.length === 0) return;
     const cells = rows.map((row) => [

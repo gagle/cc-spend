@@ -14,6 +14,7 @@ export default [
       "bin/**",
       "assets/**",
       "scripts/**",
+      "benchmarks/**",
     ],
   },
   js.configs.recommended,

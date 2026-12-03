@@ -108,23 +108,68 @@ The Claude Code docs give cost advice. cc-spend runs it and shows the bill.
 > **Sonnet subagents: −54% subagent spend.** Docs: Sonnet "costs less than
 > Opus". Measured: all 5 Sonnet runs cost less than the cheapest of 5 Opus runs.
 
-> **Plan only big work: a plan on a small change costs 2.6×.** Docs: plan mode
-> "adds overhead … If you could describe the diff in one sentence, skip the
-> plan." Measured: `/spec` on a 5-file change $2.23, a direct prompt $0.86,
-> the same tests passed.
+> **Plan only big work: `/spec` on small and medium tasks costs 2.4× to 5.3×.**
+> Docs: plan mode "adds overhead … If you could describe the diff in one
+> sentence, skip the plan." Measured on 7 tasks, from one command to a
+> 3D scene: the direct prompt was cheaper on every task, with the same checks
+> passed.
 
 | Docs say                                                         | We measured                                                                                  | Proven?                                  |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | Sonnet costs less than Opus; subagents inherit the session model | Explore subagents on Sonnet: $0.45 → $0.21 per run (−54%); half the Opus price predicts −50% | **Yes**, 5 + 5 runs, no overlap          |
 | Plan mode adds overhead on small, clear changes                  | `/spec` plan + task sessions: $0.86 → $2.23 (+158%), 19 → 39 turns                           | **Yes**, 3 + 3 runs, no overlap          |
+| (same, 5 task sizes, fixture repo)                               | `/spec` ÷ direct: 4.2× to 5.3× on every size, the gap does not close (chart below)           | **Yes**, 2 + 2 runs per size, no overlap |
+| (same, open-ended: pelican on a bicycle in Three.js)             | bare Claude Code $0.43 → bare + `/spec` $1.06 (+145%), 116s → 304s                           | **Yes**, 2 + 2 runs, no overlap          |
 | Keep CLAUDE.md short: it loads into every session                | CLAUDE.md halved (4590 → 2313 bytes): −840 tokens at start, $ −43%                           | Not yet: the run-to-run spread is larger |
 | (same subagent test, whole bill)                                 | $0.54 → $0.38 per run (−29%)                                                                 | Not yet: the main session's cost drifted |
 
 So: force Sonnet on subagents
 (`CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`), and
-prompt small changes directly. `/spec` is for work too big for one context
+prompt small and medium work directly. `/spec` is for work too big for one context
 window, where a fresh session per task stops each turn from re-reading the
 whole history; that case is not measured yet.
+
+### `/spec` or a direct prompt? Cost by task size
+
+`cc-spend bench suite` runs 5 graded tasks (c1: one command in one file … c5:
+five features in every file, with docs) on a shipped fixture repo, with a hidden
+acceptance check per task. Median $ per run, 2 runs per point:
+
+```mermaid
+xychart-beta
+  title "Median $ per run by task size (top: /spec, bottom: direct)"
+  x-axis ["c1", "c2", "c3", "c4", "c5"]
+  y-axis "$ per run" 0 --> 0.9
+  line [0.66, 0.54, 0.74, 0.88, 0.87]
+  line [0.14, 0.13, 0.15, 0.17, 0.21]
+```
+
+| Task size                          | Direct (Sonnet) | `/spec` (Opus plan, Sonnet tasks) | `/spec` ÷ direct | Wall time  |
+| ---------------------------------- | --------------- | --------------------------------- | ---------------- | ---------- |
+| c1 · 1 command, 1 file             | $0.14           | $0.66                             | 4.6×             | 12s → 73s  |
+| c2 · 1 option, 3 files             | $0.13           | $0.54                             | 4.3×             | 17s → 98s  |
+| c3 · 1 feature, 5 files + docs     | $0.15           | $0.74                             | 5.1×             | 25s → 133s |
+| c4 · 2 features, 5 files + docs    | $0.17           | $0.88                             | 5.3×             | 34s → 132s |
+| c5 · 5 features, every file + docs | $0.21           | $0.87                             | 4.2×             | 47s → 148s |
+
+Every run of both arms passed the tests and the hidden check, on Claude Code
+2.1.331. The plan step alone (Opus) costs more than the whole direct run. Run
+your own curve on your harness for about $10:
+`cc-spend bench suite mine --arm direct --arm spec`, then `cc-spend bench curve mine`.
+
+### Pelican on a bicycle: bare Claude Code vs `/spec`
+
+"Create an interactive 3D scene of a pelican riding a bicycle using Three.js in
+a single HTML page, with controls to rotate, zoom, and adjust pedaling speed."
+No user CLAUDE.md, settings, hooks, MCP servers or skills; the spec arm adds only
+`/spec`. Opus 5.5, Claude Code 2.1.331, 2 runs each:
+
+| bare: $0.43, 116s, 3 turns                                                                                                        | `/spec`: $1.06, 304s, 24.5 turns                                                                                                        |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| ![bare Claude Code: pelican on a bicycle](https://raw.githubusercontent.com/gagle/cc-spend/main/benchmarks/pelican/bare/bare.gif) | ![Claude Code with /spec: pelican on a bicycle](https://raw.githubusercontent.com/gagle/cc-spend/main/benchmarks/pelican/spec/spec.gif) |
+
+Both pages have the three asked controls. Per-run numbers, the pages, the
+videos and the script to reproduce: [benchmarks/pelican](benchmarks/pelican/README.md).
 
 ### How it was tested
 
@@ -132,11 +177,13 @@ whole history; that case is not measured yet.
 twice: arm A without the tip, arm B with it. Change nothing else. Run each arm
 3 to 5 times and compare the medians.
 
-| Test      | Task given to Claude                                   | Arm A                | Arm B                                 | Runs  |
-| --------- | ------------------------------------------------------ | -------------------- | ------------------------------------- | ----- |
-| Subagents | "Start three Explore subagents…" (read-only)           | subagents on Opus    | subagents forced to Sonnet            | 5 + 5 |
-| `/spec`   | add `report --by weekday`: code, specs, docs (5 files) | one direct prompt    | `/spec` plan, then a session per task | 3 + 3 |
-| CLAUDE.md | "Which function decides the 5h percentage…"            | CLAUDE.md 4590 bytes | CLAUDE.md 2313 bytes                  | 3 + 3 |
+| Test            | Task given to Claude                                   | Arm A                | Arm B                                 | Runs       |
+| --------------- | ------------------------------------------------------ | -------------------- | ------------------------------------- | ---------- |
+| Subagents       | "Start three Explore subagents…" (read-only)           | subagents on Opus    | subagents forced to Sonnet            | 5 + 5      |
+| `/spec`         | add `report --by weekday`: code, specs, docs (5 files) | one direct prompt    | `/spec` plan, then a session per task | 3 + 3      |
+| `/spec` by size | 5 graded tasks on a to-do CLI fixture (c1-c5)          | one direct prompt    | `/spec` plan, then a session per task | 2 + 2 each |
+| Pelican         | the Three.js prompt above, empty repo, no user config  | bare Claude Code     | bare + `/spec` only                   | 2 + 2      |
+| CLAUDE.md       | "Which function decides the 5h percentage…"            | CLAUDE.md 4590 bytes | CLAUDE.md 2313 bytes                  | 3 + 3      |
 
 **What was checked on every run.** A run is counted only when all of these are true:
 
@@ -155,8 +202,8 @@ the CLAUDE.md test), Claude Code 2.1.331, 2026-11-26 to 2026-12-02.
 **"Proven"** means every run of one arm cost less than every run of the other.
 **"Not yet"** means the runs overlap, so the gap could be chance.
 
-**Not tested yet:** `/spec` on work too big for one session, and arms run in
-alternating order (here arm A ran first, then arm B). The full plan, the
+**Not tested yet:** `/spec` on work too big for one session. The suite runs
+arms in alternating order; the first three tests ran arm A first, then arm B. The full plan, the
 runs that were thrown away and why, and the commands to reproduce:
 [docs/bench.md](docs/bench.md#the-readme-benchmark-plan-and-checks).
 

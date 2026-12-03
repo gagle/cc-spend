@@ -61,6 +61,7 @@ const DOC_MAP = {
     "src/bench-curve.ts",
     "assets/bench/cases.json",
   ],
+  "benchmarks/pelican/README.md": ["benchmarks/pelican/run.sh", "benchmarks/pelican/record.mjs"],
   "docs/repeats.md": ["src/repeats.ts", "src/session-report.ts", "src/report.ts"],
   "docs/history-and-feed.md": [
     "src/limits-history.ts",

@@ -27,14 +27,21 @@ function run(usd: number, over: Partial<BenchRun> = {}): BenchRun {
     ok: true,
     problem: null,
     check: null,
-    result: { turns: 4 } as BenchRun["result"],
-    metrics: { usd, peakContext: 30_000 } as BenchRun["metrics"],
+    result: { turns: 4, durationMs: 20_000 } as BenchRun["result"],
+    metrics: {
+      usd,
+      peakContext: 30_000,
+      byModel: { "claude-sonnet-5-5": usd },
+    } as unknown as BenchRun["metrics"],
     ...over,
   };
 }
 
-const label = (name: string, runs: ReadonlyArray<BenchRun>): BenchLabel =>
-  ({ label: name, runs }) as unknown as BenchLabel;
+const label = (
+  name: string,
+  runs: ReadonlyArray<BenchRun>,
+  claudeVersion: string | null = "2.1.0",
+): BenchLabel => ({ label: name, runs, fingerprint: { claudeVersion } }) as unknown as BenchLabel;
 
 const point = (id: string, name: string, usd: number, min = usd, max = usd): CurvePoint => ({
   id,
@@ -48,6 +55,9 @@ const point = (id: string, name: string, usd: number, min = usd, max = usd): Cur
   max,
   turns: 4,
   peak: 30_000,
+  seconds: 20,
+  claude: "2.1.0",
+  models: name.endsWith(".spec") ? ["opus-5-5", "sonnet-5-5"] : ["sonnet-5-5"],
 });
 
 describe("curvePoints", () => {
@@ -63,7 +73,7 @@ describe("curvePoints", () => {
             run(2, { ok: false }),
             run(5, { metrics: null }),
           ]),
-          label("base.spec", [run(4, { ok: false })]),
+          label("base.spec", [run(4, { ok: false })], null),
         ],
       },
     ]);
@@ -80,8 +90,14 @@ describe("curvePoints", () => {
         max: 3,
         turns: 4,
         peak: 30_000,
+        seconds: 20,
+        claude: "2.1.0",
+        models: ["sonnet-5-5"],
       },
     ]);
+    expect(
+      curvePoints([{ case: kase("c1", 1), labels: [label("x", [run(1)], null)] }])[0]?.claude,
+    ).toBe("?");
   });
 });
 
@@ -135,7 +151,10 @@ describe("renderCurve", () => {
     expect(text).toContain("try.direct ÷ base.direct");
     expect(text).toContain("c2  3.33× · costs more · proven");
     expect(text).toMatch(/c3 {2}.* -/);
-    expect(text).toContain("4 · 30.0k");
+    expect(text).toContain("4 · 30.0k · 20s");
+    expect(text).toContain(
+      "claude 2.1.0 · models: base.direct sonnet-5-5 · base.spec opus-5-5 + sonnet-5-5 · odd sonnet-5-5",
+    );
     expect(text).toContain("legend: d base.direct · s base.spec · 1 odd · 2 try.direct");
     expect(text).toContain("  *"); // c3: base.direct and odd at $1
     expect(text).toContain("API-equivalent estimate, not a bill.");

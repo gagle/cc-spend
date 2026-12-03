@@ -29,10 +29,12 @@ import {
   type BenchSuiteArgs,
   compareLabels,
   type Fingerprint,
+  fingerprintDiff,
   parseResult,
   recipeOf,
   renderComparison,
   runProblem,
+  SESSION_VARS,
   sumSteps,
   transcriptMetrics,
   withBaseline,
@@ -83,6 +85,8 @@ const HASH_FULL_BYTES = 256 * 1024;
 /**
  * Content hash of a file or a folder tree ("none" when absent).
  * ponytail: files over 256 KB count by size only (skill data dumps); a same-size edit there goes unseen.
+ * Inside a folder, dot entries (`.state/`, `.DS_Store`) and `manifest.json` are left out: tools rewrite them
+ * on every run or sync (spec state, synced-skills timestamps), so they would make one setup look like two.
  */
 export function hashPath(target: string): string {
   const hash = createHash("sha256");
@@ -98,6 +102,7 @@ export function hashPath(target: string): string {
     if (stat.isDirectory()) {
       if (depth > 8) return;
       for (const entry of readdirSync(current).sort()) {
+        if (entry.startsWith(".") || entry === "manifest.json") continue;
         walk(path.join(current, entry), `${rel}/${entry}`, depth + 1);
       }
       return;
@@ -156,19 +161,6 @@ export function configFiles(top: string | null): Record<string, string> {
   return files;
 }
 
-// Variables that tie a process to the Claude Code session that started it. A bench started from inside a
-// session must not hand them on: the run is a session of its own.
-const SESSION_VARS = [
-  "CLAUDE_CODE_SESSION_ID",
-  "CLAUDE_CODE_CHILD_SESSION",
-  "CLAUDE_CODE_CHILD_NOTES_DIR",
-  "CLAUDE_CODE_SESSION_ATTENDED",
-  "CLAUDE_CODE_MESSAGING_SOCKET",
-  "CLAUDE_CODE_MESSAGING_TOKEN",
-  "CLAUDE_CODE_ENTRYPOINT",
-  "CLAUDE_CODE_EXECPATH",
-];
-
 export function runEnv(
   base: NodeJS.ProcessEnv,
   extra: Readonly<Record<string, string>>,
@@ -187,7 +179,8 @@ const SECRET_ENV = /TOKEN|KEY|SECRET|PASSWORD|AUTH/;
 export function envFingerprint(env: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const key of Object.keys(env).sort()) {
-    if (RECORDED_ENV.test(key)) out[key] = SECRET_ENV.test(key) ? "set" : (env[key] as string);
+    if (RECORDED_ENV.test(key) && !SESSION_VARS.includes(key))
+      out[key] = SECRET_ENV.test(key) ? "set" : (env[key] as string);
   }
   return out;
 }
@@ -590,12 +583,18 @@ export function runSuite(
   const jobs = cases.flatMap((c) =>
     args.arms.map((arm) => {
       const p = prepareBench(suiteRunArgs(args, c, arm, assets, specTool), fixture, log);
-      const kept = listLabels(p.args.name).find(
-        (label) =>
-          label.label === p.args.label &&
-          JSON.stringify(label.fingerprint) === JSON.stringify(p.fingerprint) &&
-          sameRecipe(label.recipe, recipeOf(p.args, p.prompts)),
-      );
+      const kept = listLabels(p.args.name).find((label) => label.label === p.args.label);
+      if (kept !== undefined) {
+        const changed = [
+          ...fingerprintDiff(kept.fingerprint, p.fingerprint),
+          ...(sameRecipe(kept.recipe, recipeOf(p.args, p.prompts)) ? [] : ["bench flags"]),
+        ];
+        if (changed.length > 0) {
+          throw new Error(
+            `bench ${p.args.name} label ${p.args.label} was saved with another setup (${changed.join(" · ")}): pick another --label, or delete ${labelFile(p.args.name, p.args.label)} to start over`,
+          );
+        }
+      }
       return { c, arm, p, runs: [...(kept?.runs ?? [])] };
     }),
   );

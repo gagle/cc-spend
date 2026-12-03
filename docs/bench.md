@@ -12,6 +12,7 @@ bench run <name> --label <l> (--prompt <text> | --prompt-file <path>)…  [--unt
   ├─ snapshot: one commit of the whole working copy (tracked edits + untracked, ignored left out),
   │            built in a throwaway index; the user's index, branch and files are not touched
   ├─ fingerprint: claude --version, prompt hash, git tree, claude args, env, user config hashes
+  │              (in folders, dot entries and manifest.json are not hashed: tools rewrite them each run)
   ├─ per run (warm-ups first): reset the bench worktree to the snapshot, empty the scratch folder
   │     ├─ per step: claude -p --output-format json --session-id <uuid> --max-budget-usd <budget> [args]
   │     │     prompt on stdin; result JSON from stdout; transcript by session id
@@ -25,7 +26,8 @@ bench run <name> --label <new> --baseline <old> [flags]
      → bench run as above → compare <old> <new> on stdout · exit 1: consumes more / not comparable / no run counted
 
 bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
-  └─ medians of the runs that count · Δ · tools · $ by skill · what changed · verdict
+  └─ what ran (claude version, models billed) · medians of the runs that count (incl. $ and wall time)
+     · Δ · tools · $ by skill · what changed · verdict
 ```
 
 ## Runs
@@ -56,7 +58,8 @@ bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
   a warm-up the cache state varies, so `context sent tok` (input + cache read + cache write) is the
   cache-independent row.
 - **Env**: the child gets this process's env plus `--env`, minus the parent session's own variables
-  (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_*`, `CLAUDE_CODE_MESSAGING_*`, …: `SESSION_VARS`). A shell
+  (`CLAUDE_PID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_*`, …: `SESSION_VARS` in `src/bench.ts`); they
+  are not in the fingerprint either, so a bench started from another session matches. A shell
   alias around `claude` (a proxy wrapper, extra env) is not seen: pass `--claude <path>` and `--env`.
 - **`--budget`** (default $2) goes to `--max-budget-usd` per step; the first line prints the most the
   whole bench can cost (runs × most steps × budget).
@@ -106,7 +109,9 @@ bench suite <name> [--label base] [--arm direct] [--arm spec] [--case c1]… [--
   │         && node assets/bench/checks/<case>.mjs (hidden acceptance test of the asked behaviour)
   ├─ rounds interleaved: every case × arm once, then again (cache and time of day hit all alike)
   ├─ round 1 with no counted run in a case × arm → stop (the rest would be paid for nothing)
-  ├─ a label with the same fingerprint and recipe is topped up: --runs 3 later runs one round more
+  ├─ a label with the same fingerprint and recipe is topped up: --runs 3 later runs one round more,
+  │  and a re-run after dropped runs (api_error) runs only those; a label saved with another setup
+  │  → error naming what changed, nothing runs, the saved runs stay
   └─ bench curve <name>: the report below
 ```
 
@@ -120,8 +125,8 @@ bench suite <name> [--label base] [--arm direct] [--arm spec] [--case c1]… [--
 
 `bench curve <name> [--baseline <label>] [--json | --mermaid]` reads every label of `<name>.<case>`:
 median $ (min-max, counted runs, `-n` dropped) per case and label; `x.spec ÷ x.direct` (same harness,
-two ways to prompt); every other label `÷ <baseline>.<same arm>` (same prompt, a harness change); turns
-and peak context; an ASCII chart (`d` direct, `s` spec, digits for other labels, `*` a shared spot).
+two ways to prompt); every other label `÷ <baseline>.<same arm>` (same prompt, a harness change); a
+`claude <version> · models:` line (models each label billed); turns, peak context and wall time; an ASCII chart (`d` direct, `s` spec, digits for other labels, `*` a shared spot).
 "proven" = every run of one label is on one side of every run of the other. `--mermaid` prints an
 `xychart-beta` block for a README.
 
@@ -139,6 +144,28 @@ What to compare (one bench name per question; each command is one label):
 Claude args after `--` replace the default `--permission-mode bypassPermissions` (headless runs cannot
 answer a prompt; the tasks are ours, in a throwaway fixture). The fixture has no CLAUDE.md: what the runs
 see beyond it is your harness (`~/.claude`: CLAUDE.md, skills, hooks, MCP servers, settings).
+
+### Measured: `/spec` vs direct by task size (2026-12-03)
+
+`bench suite curve --arm direct --arm spec --runs 2`, clean env, Claude Code 2.1.331, personal Pro account.
+Direct: one session on Sonnet. Spec: `/spec` plans on Opus, task steps on Sonnet. Every counted run of both
+arms passed `node --test` and the hidden check.
+
+| Case | Direct $ (min-max) | `/spec` $ (min-max) | `/spec` ÷ direct | Turns  | Wall time  |
+| ---- | ------------------ | ------------------- | ---------------- | ------ | ---------- |
+| c1   | $0.14 (0.12-0.17)  | $0.66 (0.58-0.74)   | 4.6×, proven     | 5 → 16 | 12s → 73s  |
+| c2   | $0.13 (0.13-0.13)  | $0.54 (0.35-0.74)   | 4.3×, proven     | 4 → 17 | 17s → 98s  |
+| c3   | $0.15 (0.13-0.16)  | $0.74 (0.72-0.76)   | 5.1×, proven     | 5 → 22 | 25s → 133s |
+| c4   | $0.17 (0.17-0.17)  | $0.88 (0.88-0.89)   | 5.3×, proven     | 4 → 17 | 34s → 132s |
+| c5   | $0.21 (0.21-0.21)  | $0.87 (0.78-0.96)   | 4.2×, proven     | 7 → 19 | 47s → 148s |
+
+Read: on small and medium tasks `/spec` costs 4 to 5 times a direct prompt, the gap does not close from c1
+to c5, and the work passes the same checks. The plan step on Opus is 51% to 74% of a spec run's $. Where
+`/spec` pays off (a task too big for one context window) is outside this suite by design: such a task
+costs dollars per run. Runs dropped: c4 spec, c5 direct and c5 spec lost one run each to `api_error` at
+the end of the first grid; a second `bench suite` ran only those. A bug in that top-up (fixed: the
+fingerprint held `CLAUDE_PID`, and the skills hash held `/spec` state files) re-ran c1 and c2 direct from
+scratch, so their runs are from the afternoon, the rest from the morning.
 
 ## The README benchmark: plan and checks
 
@@ -200,6 +227,9 @@ subagent test, CLAUDE.md test): `no clear change`, so the README does not claim 
 **Limits.** Arm A ran before arm B, and in the subagent test the cost of both arms fell run by run (cache
 state, order), so alternating A B A B is the next upgrade. 3 to 5 runs per arm, one repo, one task per tip.
 Not tested yet: `/spec` on work too large for one session (where it is meant to save), a 1-hour prompt cache.
+
+**Pelican test** (open-ended prompt, empty repo, no user config, bare vs bare + `/spec` only): plan, arms,
+per-run numbers, pages and videos in `benchmarks/pelican/README.md`; `benchmarks/pelican/run.sh` reruns it.
 
 ### Reproduce
 
