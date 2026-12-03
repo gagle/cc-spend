@@ -126,11 +126,39 @@ prompt small changes directly. `/spec` is for work too big for one context
 window, where a fresh session per task stops each turn from re-reading the
 whole history; that case is not measured yet.
 
-How: `cc-spend bench`, the same prompt 3 to 5 times per arm, each run in a
-fresh git worktree, default Claude Code (no proxy, user hooks off for the
-subagent test), Claude Code 2.1.331, 2026-11-26 to 2026-12-02. "Proven" means
-the gap between medians is larger than the runs' spread. Commands to
-reproduce: [docs/bench.md](docs/bench.md#reproduce-the-readme-numbers).
+### How it was tested
+
+**The plan.** Take one cost tip from the Claude Code docs. Run the same task
+twice: arm A without the tip, arm B with it. Change nothing else. Run each arm
+3 to 5 times and compare the medians.
+
+| Test      | Task given to Claude                                   | Arm A                | Arm B                                 | Runs  |
+| --------- | ------------------------------------------------------ | -------------------- | ------------------------------------- | ----- |
+| Subagents | "Start three Explore subagents…" (read-only)           | subagents on Opus    | subagents forced to Sonnet            | 5 + 5 |
+| `/spec`   | add `report --by weekday`: code, specs, docs (5 files) | one direct prompt    | `/spec` plan, then a session per task | 3 + 3 |
+| CLAUDE.md | "Which function decides the 5h percentage…"            | CLAUDE.md 4590 bytes | CLAUDE.md 2313 bytes                  | 3 + 3 |
+
+**What was checked on every run.** A run is counted only when all of these are true:
+
+1. It started from the same files: a fresh copy of the repo, reset before each run.
+2. Claude finished with success, no permission was denied, and the transcript was found.
+3. The work is correct: for `/spec`, lint, typecheck and all tests passed in every run of both arms.
+4. The tip was really in effect: every subagent run made 3 or more Explore calls,
+   and the Sonnet arm's bill shows Sonnet.
+5. Only the tip differs: cc-spend records the Claude Code version, the env, the
+   settings and the repo files of each arm and lists what differs between them.
+
+A first warm-up run per arm fills the prompt cache and is not counted. The
+setup was default Claude Code (no proxy), Opus as the main model (Sonnet for
+the CLAUDE.md test), Claude Code 2.1.331, 2026-11-26 to 2026-12-02.
+
+**"Proven"** means every run of one arm cost less than every run of the other.
+**"Not yet"** means the runs overlap, so the gap could be chance.
+
+**Not tested yet:** `/spec` on work too big for one session, and arms run in
+alternating order (here arm A ran first, then arm B). The full plan, the
+runs that were thrown away and why, and the commands to reproduce:
+[docs/bench.md](docs/bench.md#the-readme-benchmark-plan-and-checks).
 
 ### Measure your own harness
 

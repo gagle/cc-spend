@@ -87,28 +87,94 @@ cc-spend bench run my-task --label try1 --baseline base   # same prompt and flag
   can stop a change that costs more.
 - A label saved before recipes existed cannot be a baseline: run it again with its prompt.
 
-## Reproduce the README numbers
+## The README benchmark: plan and checks
 
-Clean env (no proxy, no user alias), Opus, `--check` must pass for a run to count. The `/spec` arm, from
-this repo (`<spec-tool.mjs>` is `~/.claude/skills/spec/spec-tool.mjs`, `<scratch>` is
-`~/.config/cc-spend/bench/spec-vs-direct/scratch`):
+**Plan.** Each test takes one cost tip from the Claude Code docs (`docs/claude-code-upstream/costs.md`,
+`docs/claude-code-upstream/best-practices.md`) and runs one task in two arms: A without the tip, B with
+it. Nothing else changes. Each arm is one label of one bench, run 3 to 5 times after one warm-up. Before
+the paid runs, one probe run checks that the tip is really in effect (a run where it is not proves
+nothing). The labels of one bench run with no commit between them, so the repo snapshot is the same.
+
+**Setup for all tests.** Claude Code 2.1.331, 2026-11-26 to 2026-12-02, personal Pro account. Clean env:
+no proxy (`ANTHROPIC_BASE_URL` unset), no user shell alias, no experimental flags. Headless runs need
+`-- --permission-mode bypassPermissions`. $ is the API-equivalent price of the transcripts.
+
+| Test (bench)                         | Task (prompt)                                                                                                         | Arm A → arm B                                                                                     | Model     | Runs  | `--check`                                                              |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------- | ----- | ---------------------------------------------------------------------- |
+| Subagent model (`r1-heavy-clone`)    | "Start three Explore subagents in parallel", each maps one area of `src/`, then two sentences each; no edits          | `CLAUDE_CODE_SUBAGENT_MODEL=opus` → `=sonnet` + `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`              | Opus main | 5 + 5 | none (read-only)                                                       |
+| `/spec` vs direct (`spec-vs-direct`) | "Add --by weekday to cc-spend report…": code, help text, a doc, specs, a test plan row, 100% coverage                 | one direct prompt → `/spec <same request>`, then "run the next task" steps until the spec is done | Opus      | 3 + 3 | `pnpm install --offline … && pnpm lint && pnpm typecheck && pnpm test` |
+| CLAUDE.md size (`r12-claude-md`)     | "Which function decides the 5h percentage the statusline shows…? Answer with file path, function name, one sentence." | repo CLAUDE.md 4590 bytes → 2313 bytes (one section moved to a file read on demand)               | Sonnet    | 3 + 3 | none (read-only)                                                       |
+
+**Checks on every run** (`runProblem`; a run that fails one is dropped, not averaged in):
+
+1. Same start: the worktree is reset to the snapshot before each run.
+2. Claude's result is `success`, no permission was denied, the transcript was found.
+3. `--check` exited 0 (the `/spec` test: both arms passed lint, typecheck and every test, every run).
+4. `changed:` in `bench compare` lists only the tip under test (env vars, or the two CLAUDE.md files).
+
+**Checks per test**, read from the label JSON:
+
+- Subagent model: every counted run made 3 or more `Agent` calls and had subagent $ above 0; the Sonnet
+  arm's `byModel` holds `claude-sonnet-5-5`, the Opus arm's holds only `claude-opus-5-5`.
+- `/spec`: step 1 made a spec folder in the scratch dir with no question asked; every spec run took 2
+  steps (plan + 1 task); task steps were told to stay on the session model, so the spec arm's $ is an
+  upper bound when the plan asked for a Sonnet task.
+- CLAUDE.md: predicted change in `first context` = bytes removed ÷ 4 = −569 tokens; measured −840.
+
+**Theory vs measured.**
+
+| Tip       | Predicted                                       | Measured                                                  |
+| --------- | ----------------------------------------------- | --------------------------------------------------------- |
+| Subagents | −50% subagent $ (Sonnet bills half of Opus)     | −54% subagent $; −29% whole bill                          |
+| CLAUDE.md | −569 tokens at session start (bytes ÷ 4)        | −840 tokens: this markdown runs about 2.7 bytes per token |
+| `/spec`   | plan mode adds overhead on small changes (docs) | +158% $, +105% turns, +135% context sent                  |
+
+**"Proven" in the README.** Every counted run of one arm cost less than every counted run of the other:
+subagent $ Opus $0.415-$0.530 vs Sonnet $0.170-$0.250; `/spec` $1.43-$2.23 vs direct $0.79-$0.89. This is
+stricter than the `bench compare` verdict, which works on total $ only and says `not comparable` for the
+`/spec` test because the two arms' prompts differ by design. The other two rows overlap (whole bill of the
+subagent test, CLAUDE.md test): `no clear change`, so the README does not claim them.
+
+**Runs thrown away, and why** (none of their numbers are in the README):
+
+- Subagent test, first try: 0 subagents ran. The repo CLAUDE.md forbids subagents, so Claude read the
+  files itself. Fix: a clone of the repo with that sentence removed, same file in both arms.
+- Second try: the user's global `PreToolUse` hook blocked every `Agent` call. Fix:
+  `-- --settings '{"disableAllHooks":true}'` in both arms.
+- `/spec` arm, first full try: all 3 runs stopped at the usage limit (`api_error`). The arm ran again on
+  the same commit.
+
+**Limits.** Arm A ran before arm B, and in the subagent test the cost of both arms fell run by run (cache
+state, order), so alternating A B A B is the next upgrade. 3 to 5 runs per arm, one repo, one task per tip.
+Not tested yet: `/spec` on work too large for one session (where it is meant to save), a 1-hour prompt cache.
+
+### Reproduce
+
+From this repo, clean env, `<scratch>` = `~/.config/cc-spend/bench/spec-vs-direct/scratch`,
+`<spec-tool.mjs>` = `~/.claude/skills/spec/spec-tool.mjs`:
 
 ```sh
 cc-spend bench run spec-vs-direct --label direct --prompt "<request>" \
-  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
+  --model opus --runs 3 --budget 6 --check "pnpm install --offline --frozen-lockfile --silent && pnpm lint && pnpm typecheck && pnpm test" \
   -- --permission-mode bypassPermissions
 cc-spend bench run spec-vs-direct --label spec --prompt "/spec <request>" \
   --prompt "Follow the main.md of the only spec folder under <scratch>: run the next task, then stop." \
   --until 'node <spec-tool.mjs> --spec "$(ls -d "$CC_SPEND_BENCH_SCRATCH"/*/ | head -1)" resume | grep -q "Spec done"' \
   --max-steps 12 --env SPEC_HOME=<scratch> \
-  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
+  --model opus --runs 3 --budget 6 --check "pnpm install --offline --frozen-lockfile --silent && pnpm lint && pnpm typecheck && pnpm test" \
   -- --permission-mode bypassPermissions
 cc-spend bench compare spec-vs-direct direct spec
 ```
 
-Subagent model: a clone with three Explore subagents in the prompt, user hooks off
-(`-- --settings '{"disableAllHooks":true}'`), labels `opus` and `sonnet-force`, the second with
-`--env CLAUDE_CODE_SUBAGENT_MODEL=sonnet --env CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, 5 runs each.
+Subagent model, in a clone without the no-subagent rule:
+
+```sh
+cc-spend bench run r1-heavy-clone --label opus --prompt-file <three-explore-prompt.md> --model opus \
+  --env CLAUDE_CODE_SUBAGENT_MODEL=opus --runs 5 --budget 1.5 \
+  -- --permission-mode bypassPermissions --settings '{"disableAllHooks":true}'
+cc-spend bench run r1-heavy-clone --label sonnet-force --baseline opus \
+  --env CLAUDE_CODE_SUBAGENT_MODEL=sonnet --env CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
+```
 
 ## Metrics (`METRICS`)
 
