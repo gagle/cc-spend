@@ -14,7 +14,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { BenchRunArgs } from "./bench.js";
+import type { BenchRunArgs, BenchSuiteArgs } from "./bench.js";
 import type * as BenchRunModule from "./bench-run.js";
 
 let fakeHome: string;
@@ -593,5 +593,144 @@ describe("fingerprint helpers", () => {
       CLAUDE_CODE_OAUTH_TOKEN: "set",
       ENABLE_TOOL_SEARCH: "true",
     });
+  });
+});
+
+describe("bench suite", () => {
+  let assets: string;
+
+  beforeEach(() => {
+    assets = path.join(root, "assets");
+    mkdirSync(path.join(assets, "fixture", "test"), { recursive: true });
+    mkdirSync(path.join(assets, "checks"));
+    writeFileSync(path.join(assets, "fixture", "package.json"), '{"type":"module"}\n');
+    writeFileSync(
+      path.join(assets, "fixture", "test", "ok.test.js"),
+      'import { test } from "node:test";\ntest("ok", () => {});\n',
+    );
+    writeFileSync(path.join(assets, "checks", "pass.mjs"), "process.exit(0);\n");
+    writeFileSync(
+      path.join(assets, "cases.json"),
+      JSON.stringify({
+        cases: [
+          { id: "c1", complexity: 1, summary: "small", prompt: "do c1", check: "pass.mjs" },
+          { id: "c2", complexity: 2, summary: "medium", prompt: "do c2", check: "pass.mjs" },
+        ],
+      }),
+    );
+  });
+
+  const suite = (over: Partial<BenchSuiteArgs> = {}): BenchSuiteArgs => ({
+    kind: "suite",
+    name: "s",
+    label: "base",
+    baseline: "base",
+    cases: [],
+    arms: ["direct"],
+    runs: 2,
+    model: "sonnet",
+    planModel: "opus",
+    budget: 1,
+    maxSteps: 3,
+    claude,
+    env: {},
+    claudeArgs: [],
+    ...over,
+  });
+
+  it("runs every case interleaved on the fixture, tops up, prints the curve", async () => {
+    const { runSuite, listLabels, curveBench, loadCases } = await fresh();
+    expect(loadCases(assets).map((c) => c.id)).toEqual(["c1", "c2"]);
+    const log: Array<string> = [];
+    const out = runSuite(suite(), (line) => log.push(line), assets);
+    expect(out.code).toBe(0);
+    expect(log[0]).toContain("2 case(s) × direct × 2 run(s), model sonnet, up to $4.0000");
+    expect(log.filter((line) => line.startsWith("  c")).map((line) => line.slice(0, 20))).toEqual([
+      "  c1 direct run 1/2 ",
+      "  c2 direct run 1/2 ",
+      "  c1 direct run 2/2 ",
+      "  c2 direct run 2/2 ",
+    ]);
+    expect(calls().map((call) => call.prompt)).toEqual(["do c1", "do c2", "do c1", "do c2"]);
+    expect(String(calls()[0]?.cwd)).toContain(path.join("bench", "s.c1", "work"));
+    const [saved] = listLabels("s.c1");
+    expect(saved?.label).toBe("base.direct");
+    expect(saved?.runs.filter((r) => r.ok)).toHaveLength(2);
+    expect(saved?.runs[0]?.check?.command).toContain("node --test && node ");
+    expect(out.report).toContain("bench suite s: $ per run by task complexity");
+    expect(out.report).toContain("legend: d base.direct");
+
+    // same fingerprint and recipe: topped up to 3, only the missing round runs
+    writeFileSync(logFile, "");
+    expect(runSuite(suite({ runs: 3, cases: ["c2"] }), () => undefined, assets).code).toBe(0);
+    expect(calls()).toHaveLength(1);
+    expect(listLabels("s.c2")[0]?.runs).toHaveLength(3);
+    // another model: a new recipe, so the label starts again
+    writeFileSync(logFile, "");
+    runSuite(suite({ runs: 1, cases: ["c2"], model: "opus" }), () => undefined, assets);
+    expect(calls()).toHaveLength(1);
+    expect(listLabels("s.c2")[0]?.runs).toHaveLength(1);
+
+    expect(
+      JSON.parse(
+        curveBench({ kind: "curve", name: "s", format: "json", baseline: "base" }, assets),
+      ),
+    ).toHaveLength(2);
+    expect(
+      curveBench({ kind: "curve", name: "s", format: "mermaid", baseline: "base" }, assets),
+    ).toContain("xychart-beta");
+    expect(() =>
+      curveBench({ kind: "curve", name: "none", format: "text", baseline: "base" }, assets),
+    ).toThrow("bench suite none has no counted run: cc-spend bench suite none");
+  }, 30_000);
+
+  it("the /spec arm: plan, then task steps until the spec tool says done", async () => {
+    const { runSuite, listLabels, benchDir } = await fresh();
+    expect(() => runSuite(suite({ arms: ["spec"] }), () => undefined, assets)).toThrow(
+      "the /spec arm needs the /spec skill",
+    );
+    const tool = path.join(fakeHome, ".claude", "skills", "spec", "spec-tool.mjs");
+    mkdirSync(path.dirname(tool), { recursive: true });
+    writeFileSync(tool, 'console.log("Spec done: no open task.");\n');
+    const out = runSuite(
+      suite({ arms: ["direct", "spec"], cases: ["c1"], runs: 1 }),
+      () => undefined,
+      assets,
+    );
+    expect(out.code).toBe(0);
+    const scratch = path.join(benchDir("s.c1"), "scratch");
+    expect(calls().map((call) => call.prompt)).toEqual([
+      "do c1",
+      "/spec do c1",
+      `Follow the main.md of the only spec folder under ${scratch}: run the next task on this session model (benchmark: no model switch), then stop.`,
+    ]);
+    const models = calls().map((call) => {
+      const argv = call.args as Array<string>;
+      return argv[argv.indexOf("--model") + 1];
+    });
+    expect(models).toEqual(["sonnet", "opus", "sonnet"]);
+    const spec = listLabels("s.c1").find((l) => l.label === "base.spec");
+    expect(spec?.recipe?.stepModels).toEqual(["opus", null]);
+    expect(spec?.recipe?.env).toEqual({ SPEC_HOME: scratch });
+    expect(spec?.runs[0]?.steps).toHaveLength(2);
+    expect(out.report).toContain("base.spec ÷ base.direct");
+  }, 30_000);
+
+  it("unknown case; round 1 with no counted run stops the suite", async () => {
+    const { runSuite } = await fresh();
+    expect(() => runSuite(suite({ cases: ["c9"] }), () => undefined, assets)).toThrow(
+      "bench suite has no case c9 (has: c1, c2)",
+    );
+    vi.stubEnv("FAKE_MODE", "denied");
+    expect(runSuite(suite(), () => undefined, assets)).toEqual({
+      code: 1,
+      report: "bench suite s: stopped after round 1, no run counted for c1 direct, c2 direct",
+    });
+    expect(calls()).toHaveLength(2);
+  }, 30_000);
+
+  it("suiteAssets points into the package", async () => {
+    const { suiteAssets } = await fresh();
+    expect(existsSync(path.join(suiteAssets(), "cases.json"))).toBe(true);
   });
 });

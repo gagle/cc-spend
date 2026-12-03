@@ -39,6 +39,15 @@ Operations:
                     pass), --env NAME=value, --claude <path>, --in-place, -- <claude args>.
                     --baseline <label>: repeat that label's prompt and flags (flags typed here win),
                     then compare; exit 1 when the change consumes more
+  bench suite <name>
+                    Shipped graded tasks (c1 small … c5 medium) on a shipped fixture repo, hidden checks;
+                    each case a bench <name>.<case>. --label <l> (base), --arm direct|spec (direct; repeat
+                    for both), --case <id> (repeat), --runs <N> (2, rounds interleaved, topped up),
+                    --model <m> (sonnet), --budget <$> (3 per step), --max-steps <N> (8),
+                    --baseline <l> (base), --env NAME=value, --claude <path>, -- <claude args>
+  bench curve <name>
+                    $ per run by task complexity for every label of a suite: table, x ÷ baseline,
+                    /spec ÷ direct, ASCII chart. --baseline <l> (base), --json, --mermaid
   bench compare <name> [<a> <b>]
                     Did the change consume less? Medians, Δ, what changed, verdict. --json
   repeats [period]  Tool calls the model repeated (same or same shape): count, est. $, the inputs that
@@ -469,6 +478,17 @@ async function dispatch(argv: ReadonlyArray<string>): Promise<number> {
     if (args.kind === "compare") {
       console.log(run.compareBench(args));
       return 0;
+    }
+    if (args.kind === "curve") {
+      console.log(run.curveBench(args));
+      return 0;
+    }
+    if (args.kind === "suite") {
+      const outcome = run.runSuite(args, (line) => {
+        console.error(line);
+      });
+      console.log(outcome.report);
+      return outcome.code;
     }
     if (args.baseline !== null) {
       const outcome = run.runAgainstBaseline(args, process.cwd(), (line) => {

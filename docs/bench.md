@@ -87,6 +87,59 @@ cc-spend bench run my-task --label try1 --baseline base   # same prompt and flag
   can stop a change that costs more.
 - A label saved before recipes existed cannot be a baseline: run it again with its prompt.
 
+## Suite (`bench suite`, `bench curve`)
+
+Graded tasks that anyone can run in minutes, on the same start: for a baseline of a harness, and to see
+from which task size `/spec` pays off. Files: `assets/bench/` (fixture repo, `cases.json`, hidden checks),
+code `src/bench-run.ts` (`runSuite`, `suiteRunArgs`, `curveBench`), `src/bench-curve.ts` (pure report).
+
+```
+bench suite <name> [--label base] [--arm direct] [--arm spec] [--case c1]… [--runs 2]
+  ├─ fixture: copy assets/bench/fixture → ~/.config/cc-spend/bench/<name>/fixture, git init + 1 commit
+  │           (same files and commit every time: every person and every suite starts alike)
+  ├─ per case × arm: bench <name>.<case>, label <label>.<arm>
+  │     direct: the case prompt, one session, on --model (sonnet)
+  │     spec:   "/spec <prompt>" on --plan-model (opus: the skill does not plan on sonnet), then
+  │             "run the next task" steps on --model until spec-tool resume says "Spec done"
+  │             (--max-steps 8; SPEC_HOME = the bench scratch dir)
+  ├─ check: node --test (the fixture's tests, also the ones the model wrote)
+  │         && node assets/bench/checks/<case>.mjs (hidden acceptance test of the asked behaviour)
+  ├─ rounds interleaved: every case × arm once, then again (cache and time of day hit all alike)
+  ├─ round 1 with no counted run in a case × arm → stop (the rest would be paid for nothing)
+  ├─ a label with the same fingerprint and recipe is topped up: --runs 3 later runs one round more
+  └─ bench curve <name>: the report below
+```
+
+| Case | Complexity | Asked                                                   | Hidden check tests                               |
+| ---- | ---------- | ------------------------------------------------------- | ------------------------------------------------ |
+| c1   | 1          | `count` command                                         | open and all counts                              |
+| c2   | 2          | `--priority` with validation, `!` in list               | stored values, error text, line format           |
+| c3   | 3          | `--due` with date validation, sort, `--overdue`, README | Feb 30 rejected, order, overdue, README mentions |
+| c4   | 4          | c3 + repeatable `--tag`, `list --tag`                   | dedupe and lowercase, filter, combined format    |
+| c5   | 5          | priority + due + tags + `find` + `export --csv`, README | all of the above, CSV quoting                    |
+
+`bench curve <name> [--baseline <label>] [--json | --mermaid]` reads every label of `<name>.<case>`:
+median $ (min-max, counted runs, `-n` dropped) per case and label; `x.spec ÷ x.direct` (same harness,
+two ways to prompt); every other label `÷ <baseline>.<same arm>` (same prompt, a harness change); turns
+and peak context; an ASCII chart (`d` direct, `s` spec, digits for other labels, `*` a shared spot).
+"proven" = every run of one label is on one side of every run of the other. `--mermaid` prints an
+`xychart-beta` block for a README.
+
+What to compare (one bench name per question; each command is one label):
+
+| Question                                   | Commands                                                                                                                      |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| From which task size does `/spec` pay off? | `bench suite s --arm direct --arm spec`                                                                                       |
+| Did my CLAUDE.md / skill / hook help?      | `bench suite h` (base), change it, `bench suite h --label try`                                                                |
+| Sonnet or Opus for this kind of work?      | `bench suite m --label sonnet`, `bench suite m --label opus --model opus --baseline sonnet`                                   |
+| Subagents on Sonnet?                       | `bench suite a`, `bench suite a --label sub --env CLAUDE_CODE_SUBAGENT_MODEL=sonnet --env CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` |
+| User hooks off?                            | `bench suite k`, `bench suite k --label nohooks -- --permission-mode bypassPermissions --settings '{"disableAllHooks":true}'` |
+| Only the small or the medium cases?        | add `--case c1 --case c2` (or `--case c4 --case c5`)                                                                          |
+
+Claude args after `--` replace the default `--permission-mode bypassPermissions` (headless runs cannot
+answer a prompt; the tasks are ours, in a throwaway fixture). The fixture has no CLAUDE.md: what the runs
+see beyond it is your harness (`~/.claude`: CLAUDE.md, skills, hooks, MCP servers, settings).
+
 ## The README benchmark: plan and checks
 
 **Plan.** Each test takes one cost tip from the Claude Code docs (`docs/claude-code-upstream/costs.md`,

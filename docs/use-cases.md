@@ -116,6 +116,8 @@ to repeat the last one until a command passes; the steps sum into the run); appl
 `bench compare <name>` prints medians, Δ, tools, $ by skill, what changed and the verdict (`consumes
 less`, `consumes more`, `no clear change`). `bench run <name> --label <new> --baseline <old>` repeats the
 old label's prompt and flags (flags typed now win), then compares; exit 1 when the change consumes more.
+`bench suite <name>` runs the shipped graded tasks (c1 small to c5 medium) on a shipped fixture repo with
+hidden checks (`--arm spec` adds a `/spec` arm); `bench curve <name>` shows $ by task size per label.
 See `docs/bench.md`.
 
 ## `cc-spend repeats`

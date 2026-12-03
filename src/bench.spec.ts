@@ -124,7 +124,7 @@ describe("parseBenchArgs", () => {
 
   it("run: every error", () => {
     const run = (...rest: Array<string>): unknown => parseBenchArgs(["run", "spec", ...rest]);
-    expect(parseBenchArgs([])).toBe("bench needs run or compare");
+    expect(parseBenchArgs([])).toBe("bench needs run, compare, suite or curve");
     expect(parseBenchArgs(["run"])).toMatch(/needs a name/);
     expect(parseBenchArgs(["run", "Bad Name"])).toMatch(/needs a name/);
     expect(run("--prompt", "x")).toMatch(/needs --label/);
@@ -182,6 +182,114 @@ describe("parseBenchArgs", () => {
     expect(parseBenchArgs(["compare", "spec", "x"])).toMatch(/two labels or none/);
     expect(parseBenchArgs(["compare", "spec", "x", "y", "z"])).toMatch(/two labels or none/);
     expect(parseBenchArgs(["compare", "spec", "--x"])).toBe("Unknown bench compare argument: --x");
+  });
+});
+
+describe("parseBenchArgs suite and curve", () => {
+  it("suite: defaults, every flag", () => {
+    expect(parseBenchArgs(["suite", "s"])).toEqual({
+      kind: "suite",
+      name: "s",
+      label: "base",
+      baseline: "base",
+      cases: [],
+      arms: ["direct"],
+      runs: 2,
+      model: "sonnet",
+      planModel: "opus",
+      budget: 3,
+      maxSteps: 8,
+      claude: "claude",
+      env: {},
+      claudeArgs: ["--permission-mode", "bypassPermissions"],
+    });
+    expect(
+      parseBenchArgs([
+        "suite",
+        "s",
+        "--label",
+        "try",
+        "--baseline",
+        "old",
+        "--case",
+        "c1",
+        "--case",
+        "c3",
+        "--arm",
+        "spec",
+        "--arm",
+        "direct",
+        "--arm",
+        "spec",
+        "--runs",
+        "4",
+        "--max-steps",
+        "5",
+        "--model",
+        "opus",
+        "--plan-model",
+        "fable",
+        "--budget",
+        "1.5",
+        "--claude",
+        "/bin/c",
+        "--env",
+        "A=1",
+        "--",
+        "--x",
+      ]),
+    ).toEqual({
+      kind: "suite",
+      name: "s",
+      label: "try",
+      baseline: "old",
+      cases: ["c1", "c3"],
+      arms: ["spec", "direct"],
+      runs: 4,
+      model: "opus",
+      planModel: "fable",
+      budget: 1.5,
+      maxSteps: 5,
+      claude: "/bin/c",
+      env: { A: "1" },
+      claudeArgs: ["--x"],
+    });
+  });
+
+  it("suite: every error", () => {
+    const suite = (...rest: Array<string>): unknown => parseBenchArgs(["suite", "s", ...rest]);
+    expect(suite("--arm", "both")).toBe("--arm needs direct or spec");
+    expect(suite("--runs", "0")).toBe("--runs needs a whole number from 1 to 20");
+    expect(suite("--max-steps", "21")).toBe("--max-steps needs a whole number from 1 to 20");
+    expect(suite("--budget", "0")).toBe("--budget needs a $ amount above 0");
+    expect(suite("--env", "=x")).toBe("--env needs NAME=value");
+    expect(suite("--what")).toBe("Unknown bench suite argument: --what");
+    expect(parseBenchArgs(["suite", "a.b"])).toMatch(/bench suite needs a name/);
+    expect(suite("--label", "a.b")).toMatch(/--label and --baseline/);
+    expect(suite("--baseline", "")).toMatch(/--label and --baseline/);
+    expect(suite("--case")).toBe("a flag is missing its value");
+    expect(suite("--model", "")).toBe("a flag is missing its value");
+    expect(suite("--plan-model", "")).toBe("a flag is missing its value");
+    expect(suite("--claude", "")).toBe("a flag is missing its value");
+  });
+
+  it("curve: formats, baseline, errors", () => {
+    expect(parseBenchArgs(["curve", "s"])).toEqual({
+      kind: "curve",
+      name: "s",
+      format: "text",
+      baseline: "base",
+    });
+    expect(parseBenchArgs(["curve", "s", "--json", "--baseline", "old"])).toMatchObject({
+      format: "json",
+      baseline: "old",
+    });
+    expect(parseBenchArgs(["curve", "s", "--mermaid"])).toMatchObject({ format: "mermaid" });
+    for (const bad of [["--x"], ["--baseline"], ["--baseline", "a.b"]]) {
+      expect(parseBenchArgs(["curve", "s", ...bad])).toBe(
+        "bench curve takes --baseline <label>, --json or --mermaid",
+      );
+    }
   });
 });
 
@@ -273,6 +381,33 @@ describe("--baseline", () => {
       inPlace: true,
       claudeArgs: ["--x"],
     });
+  });
+
+  it("step models: kept in the recipe, given back to the steps", () => {
+    const typed = parseBenchArgs(["run", "spec", "--label", "a", "--prompt", "x"]) as BenchRunArgs;
+    const own = recipeOf(
+      {
+        ...typed,
+        steps: [
+          { kind: "text", value: "plan", model: "opus" },
+          { kind: "text", value: "go" },
+        ],
+      },
+      ["plan", "go"],
+    );
+    expect(own.stepModels).toEqual(["opus", null]);
+    const again = parseBenchArgs([
+      "run",
+      "spec",
+      "--label",
+      "b",
+      "--baseline",
+      "a",
+    ]) as BenchRunArgs;
+    expect(withBaseline(again, own).steps).toEqual([
+      { kind: "text", value: "plan", model: "opus" },
+      { kind: "text", value: "go" },
+    ]);
   });
 
   it("recipeOf keeps what the run used, prompts as text", () => {

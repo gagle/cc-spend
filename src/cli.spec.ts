@@ -56,7 +56,11 @@ vi.mock("./refresh.js", () => ({
 const runBenchMock = vi.fn();
 const compareBenchMock = vi.fn();
 const runAgainstBaselineMock = vi.fn();
+const runSuiteMock = vi.fn();
+const curveBenchMock = vi.fn();
 vi.mock("./bench-run.js", () => ({
+  runSuite: (...args: Array<unknown>) => runSuiteMock(...args) as unknown,
+  curveBench: (...args: Array<unknown>) => curveBenchMock(...args) as unknown,
   runAgainstBaseline: (...args: Array<unknown>) => runAgainstBaselineMock(...args) as unknown,
   runBench: (...args: Array<unknown>) => runBenchMock(...args) as unknown,
   compareBench: (...args: Array<unknown>) => compareBenchMock(...args) as unknown,
@@ -513,7 +517,23 @@ describe("bench", () => {
     );
     expect(errors).toHaveBeenCalledWith("baseline progress");
     expect(log).toHaveBeenCalledWith("vs base");
-    await expect(runCli(["bench", "walk"])).rejects.toThrow("bench needs run or compare");
+    await expect(runCli(["bench", "walk"])).rejects.toThrow(
+      "bench needs run, compare, suite or curve",
+    );
+    curveBenchMock.mockReturnValue("chart");
+    expect(await runCli(["bench", "curve", "s"])).toBe(0);
+    expect(log).toHaveBeenCalledWith("chart");
+    runSuiteMock.mockImplementation((_args: unknown, say: (line: string) => void) => {
+      say("suite progress");
+      return { code: 0, report: "suite chart" };
+    });
+    expect(await runCli(["bench", "suite", "s"])).toBe(0);
+    expect(runSuiteMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "suite", name: "s" }),
+      expect.any(Function),
+    );
+    expect(errors).toHaveBeenCalledWith("suite progress");
+    expect(log).toHaveBeenCalledWith("suite chart");
   });
 });
 

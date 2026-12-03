@@ -10,6 +10,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export interface BenchStep {
   readonly kind: "text" | "file";
   readonly value: string;
+  readonly model?: string; // this step's --model instead of the run's (the /spec arm plans on opus)
 }
 
 export interface BenchRunArgs {
@@ -35,6 +36,7 @@ export interface BenchRunArgs {
 /** What a label ran, saved with it so a later `--baseline` run repeats it exactly. */
 export interface BenchRecipe {
   readonly steps: ReadonlyArray<string>; // prompt texts (files already read)
+  readonly stepModels?: ReadonlyArray<string | null>; // only when a step has its own model
   readonly until: string | null;
   readonly maxSteps: number;
   readonly runs: number;
@@ -55,14 +57,133 @@ export interface BenchCompareArgs {
   readonly json: boolean;
 }
 
-export type BenchArgs = BenchRunArgs | BenchCompareArgs;
+export type BenchArm = "direct" | "spec";
+
+/** `bench suite`: the shipped graded tasks on the shipped fixture repo, each in a direct and a /spec arm. */
+export interface BenchSuiteArgs {
+  readonly kind: "suite";
+  readonly name: string;
+  readonly label: string;
+  readonly cases: ReadonlyArray<string>; // empty: every case
+  readonly arms: ReadonlyArray<BenchArm>; // direct only unless --arm says so
+  readonly baseline: string; // the label the curve compares the others with
+  readonly runs: number;
+  readonly model: string;
+  readonly planModel: string; // the /spec arm's plan step (the skill plans on opus or fable only)
+  readonly budget: number;
+  readonly maxSteps: number;
+  readonly claude: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly claudeArgs: ReadonlyArray<string>;
+}
+
+export interface BenchCurveArgs {
+  readonly kind: "curve";
+  readonly name: string;
+  readonly format: "text" | "json" | "mermaid";
+  readonly baseline: string;
+}
+
+export type BenchArgs = BenchRunArgs | BenchCompareArgs | BenchSuiteArgs | BenchCurveArgs;
+
+const SUITE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+
+function parseSuiteArgs(name: string, rest: ReadonlyArray<string>): BenchSuiteArgs | string {
+  let label = "base";
+  let baseline = "base";
+  const cases: Array<string> = [];
+  const arms: Array<BenchArm> = [];
+  let runs = 2;
+  let model = "sonnet";
+  let planModel = "opus";
+  let budget = 3;
+  let maxSteps = 8;
+  let claude = "claude";
+  const env: Record<string, string> = {};
+  // headless runs cannot answer a permission prompt; the tasks are ours, in a throwaway fixture
+  let claudeArgs: ReadonlyArray<string> = ["--permission-mode", "bypassPermissions"];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] as string;
+    const value = (): string => rest[++i] ?? "";
+    if (arg === "--") {
+      claudeArgs = rest.slice(i + 1);
+      break;
+    } else if (arg === "--label") label = value();
+    else if (arg === "--baseline") baseline = value();
+    else if (arg === "--case") cases.push(value());
+    else if (arg === "--arm") {
+      const arm = value();
+      if (arm !== "direct" && arm !== "spec") return "--arm needs direct or spec";
+      arms.push(arm);
+    } else if (arg === "--model") model = value();
+    else if (arg === "--plan-model") planModel = value();
+    else if (arg === "--claude") claude = value();
+    else if (arg === "--runs" || arg === "--max-steps") {
+      const n = Number(value());
+      if (!Number.isInteger(n) || n < 1 || n > 20)
+        return `${arg} needs a whole number from 1 to 20`;
+      if (arg === "--runs") runs = n;
+      else maxSteps = n;
+    } else if (arg === "--budget") {
+      const n = Number(value());
+      if (!Number.isFinite(n) || n <= 0) return "--budget needs a $ amount above 0";
+      budget = n;
+    } else if (arg === "--env") {
+      const pair = value();
+      const eq = pair.indexOf("=");
+      if (eq < 1) return "--env needs NAME=value";
+      env[pair.slice(0, eq)] = pair.slice(eq + 1);
+    } else return `Unknown bench suite argument: ${arg}`;
+  }
+  if (!SUITE_NAME_RE.test(name)) {
+    return "bench suite needs a name: lowercase letters, digits, _ - (up to 48, no dot)";
+  }
+  if (!SUITE_NAME_RE.test(label) || !SUITE_NAME_RE.test(baseline)) {
+    return "bench suite --label and --baseline: lowercase letters, digits, _ - (up to 48, no dot)";
+  }
+  if (cases.includes("") || model === "" || planModel === "" || claude === "") {
+    return "a flag is missing its value";
+  }
+  return {
+    kind: "suite",
+    name,
+    label,
+    baseline,
+    cases,
+    arms: arms.length === 0 ? ["direct"] : [...new Set(arms)],
+    runs,
+    model,
+    planModel,
+    budget,
+    maxSteps,
+    claude,
+    env,
+    claudeArgs,
+  };
+}
 
 /** Strict parse of `bench run …` / `bench compare …`; an error message on anything unknown. */
 export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string {
   const [sub, name, ...rest] = argv;
-  if (sub !== "run" && sub !== "compare") return "bench needs run or compare";
+  if (sub !== "run" && sub !== "compare" && sub !== "suite" && sub !== "curve") {
+    return "bench needs run, compare, suite or curve";
+  }
   if (name === undefined || !NAME_RE.test(name)) {
     return "bench needs a name: lowercase letters, digits, . _ - (up to 64)";
+  }
+  if (sub === "suite") return parseSuiteArgs(name, rest);
+  if (sub === "curve") {
+    let format: BenchCurveArgs["format"] = "text";
+    let baseline = "base";
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i] as string;
+      if (arg === "--json") format = "json";
+      else if (arg === "--mermaid") format = "mermaid";
+      else if (arg === "--baseline" && SUITE_NAME_RE.test(rest[i + 1] ?? ""))
+        baseline = rest[++i] as string;
+      else return "bench curve takes --baseline <label>, --json or --mermaid";
+    }
+    return { kind: "curve", name, format, baseline };
   }
   if (sub === "compare") {
     const labels: Array<string> = [];
@@ -172,8 +293,10 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
 /** The recipe a run saves with its label: what `--baseline` repeats. */
 export function recipeOf(args: BenchRunArgs, prompts: ReadonlyArray<string>): BenchRecipe {
   const { until, maxSteps, runs, warmup, model, budget, check, env, inPlace, claudeArgs } = args;
+  const stepModels = args.steps.map((step) => step.model ?? null);
   return {
     steps: prompts,
+    ...(stepModels.some((m) => m !== null) ? { stepModels } : {}),
     until,
     maxSteps,
     runs,
@@ -197,7 +320,12 @@ export function withBaseline(args: BenchRunArgs, recipe: BenchRecipe): BenchRunA
   return {
     ...args,
     steps:
-      args.steps.length > 0 ? args.steps : recipe.steps.map((value) => ({ kind: "text", value })),
+      args.steps.length > 0
+        ? args.steps
+        : recipe.steps.map((value, i) => {
+            const model = recipe.stepModels?.[i] ?? null;
+            return { kind: "text", value, ...(model === null ? {} : { model }) };
+          }),
     until: typed("--until") ? args.until : recipe.until,
     maxSteps: typed("--max-steps") ? args.maxSteps : recipe.maxSteps,
     runs: typed("--runs") ? args.runs : recipe.runs,

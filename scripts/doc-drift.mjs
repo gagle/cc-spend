@@ -55,7 +55,12 @@ const DOC_MAP = {
     "src/refresh.ts",
   ],
   "docs/record.md": ["src/record.ts", "src/record-store.ts"],
-  "docs/bench.md": ["src/bench.ts", "src/bench-run.ts"],
+  "docs/bench.md": [
+    "src/bench.ts",
+    "src/bench-run.ts",
+    "src/bench-curve.ts",
+    "assets/bench/cases.json",
+  ],
   "docs/repeats.md": ["src/repeats.ts", "src/session-report.ts", "src/report.ts"],
   "docs/history-and-feed.md": [
     "src/limits-history.ts",
@@ -131,6 +136,8 @@ const EXEMPT_DOCS = [
   ".claude/references/index.md",
   "CHANGELOG.md",
   "assets/skills/**/SKILL.md",
+  // part of the bench fixture repo the model edits, not a doc of cc-spend
+  "assets/bench/fixture/README.md",
 ];
 
 const EXTERNAL_DOCS = ["docs/claude-code-upstream/**"];

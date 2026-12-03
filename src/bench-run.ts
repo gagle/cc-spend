@@ -4,6 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -17,11 +18,15 @@ import path from "node:path";
 
 import {
   BENCH_SCHEMA,
+  type BenchArm,
   type BenchCompareArgs,
+  type BenchCurveArgs,
   type BenchLabel,
+  type BenchRecipe,
   type BenchRun,
   type BenchRunArgs,
   type BenchStepRun,
+  type BenchSuiteArgs,
   compareLabels,
   type Fingerprint,
   parseResult,
@@ -32,8 +37,10 @@ import {
   transcriptMetrics,
   withBaseline,
 } from "./bench.js";
+import { curvePoints, mermaidCurve, renderCurve, type SuiteCase } from "./bench-curve.js";
 import { CONFIG_ROOT_DIR } from "./config.js";
 import { sessionFiles } from "./session-report.js";
+import { assetsDir } from "./statusline-shared.js";
 import { scopeOf } from "./transcript-index.js";
 
 export const benchDir = (name: string): string => path.join(CONFIG_ROOT_DIR, "bench", name);
@@ -289,7 +296,7 @@ interface RunContext {
 }
 
 /** One headless session: the prompt on stdin, a fresh session id, the result line and its transcripts. */
-function runStep(ctx: RunContext, prompt: string): BenchStepRun {
+function runStep(ctx: RunContext, prompt: string, model: string | undefined): BenchStepRun {
   const sessionId = randomUUID();
   const out = spawnSync(
     ctx.args.claude,
@@ -301,7 +308,7 @@ function runStep(ctx: RunContext, prompt: string): BenchStepRun {
       sessionId,
       "--max-budget-usd",
       String(ctx.args.budget),
-      ...ctx.claudeArgs,
+      ...(model === undefined ? ctx.claudeArgs : ["--model", model, ...ctx.args.claudeArgs]),
     ],
     {
       cwd: ctx.cwd,
@@ -344,8 +351,8 @@ function runOnce(ctx: RunContext, warmup: boolean, name: string): BenchRun {
   const steps: Array<BenchStepRun> = [];
   let met = until === null;
   for (;;) {
-    const prompt = ctx.prompts[Math.min(steps.length, ctx.prompts.length - 1)] as string;
-    const step = runStep(ctx, prompt);
+    const at = Math.min(steps.length, ctx.prompts.length - 1);
+    const step = runStep(ctx, ctx.prompts[at] as string, ctx.args.steps[at]?.model);
     steps.push(step);
     if (multi) ctx.log(`  ${name} step ${String(steps.length)} · ${facts(step)}`);
     if (runProblem(step.result, step.metrics, null) !== null) break;
@@ -378,8 +385,18 @@ function runOnce(ctx: RunContext, warmup: boolean, name: string): BenchRun {
   };
 }
 
-/** `bench run`: snapshot, then warm-up and measured runs, each from the same files; saves the label. */
-export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) => void): number {
+interface Prepared {
+  readonly args: BenchRunArgs;
+  readonly prompts: ReadonlyArray<string>;
+  readonly top: string | null;
+  readonly snapshot: { readonly tree: string; readonly commit: string } | null;
+  readonly fingerprint: Fingerprint;
+  readonly ctx: RunContext;
+  readonly work: string;
+}
+
+/** Snapshot, fingerprint and run context of one label: everything a run needs before it starts. */
+function prepareBench(args: BenchRunArgs, cwd: string, log: (line: string) => void): Prepared {
   const prompts = args.steps.map((step) =>
     step.kind === "text" ? step.value : readFileSync(step.value, "utf8"),
   );
@@ -400,41 +417,65 @@ export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) =>
     claudeVersion: claudeVersion(args.claude, env),
     mode: args.inPlace ? "in-place" : "worktree",
     // one step without --until hashes as before, so earlier labels still compare
-    prompt: sha(prompts.join("\u0000") + (args.until === null ? "" : `\u0000until:${args.until}`)),
+    prompt: sha(
+      prompts.join("\u0000") +
+        (args.until === null ? "" : `\u0000until:${args.until}`) +
+        args.steps
+          .map((step, i) =>
+            step.model === undefined ? "" : `\u0000model ${String(i)}:${step.model}`,
+          )
+          .join(""),
+    ),
     tree: snapshot?.tree ?? null,
     args: claudeArgs,
     env: envFingerprint(env),
     files: configFiles(top),
   };
+  const ctx: RunContext = { args, prompts, cwd: work, scratch, env, claudeArgs, log };
+  return { args, prompts, top, snapshot, fingerprint, ctx, work };
+}
+
+/** One run of a prepared label, from a reset worktree. */
+function runPrepared(p: Prepared, warmup: boolean, name: string): BenchRun {
+  if (!p.args.inPlace)
+    resetWorktree(p.top as string, p.work, (p.snapshot as { commit: string }).commit);
+  return runOnce(p.ctx, warmup, name);
+}
+
+function saveRuns(p: Prepared, runs: ReadonlyArray<BenchRun>): void {
+  saveLabel({
+    schemaVersion: BENCH_SCHEMA,
+    name: p.args.name,
+    label: p.args.label,
+    createdAt: new Date().toISOString(),
+    prompt: p.prompts.join("\n---\n"),
+    fingerprint: p.fingerprint,
+    runs,
+    recipe: recipeOf(p.args, p.prompts),
+  });
+}
+
+/** `bench run`: snapshot, then warm-up and measured runs, each from the same files; saves the label. */
+export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) => void): number {
+  const p = prepareBench(args, cwd, log);
   const total = args.warmup + args.runs;
   const stepsAtMost =
-    args.until === null ? prompts.length : Math.max(prompts.length, args.maxSteps);
+    args.until === null ? p.prompts.length : Math.max(p.prompts.length, args.maxSteps);
   log(
-    `bench ${args.name} · ${args.label}: ${String(args.warmup)} warm-up + ${String(args.runs)} run(s) in ${work}, up to ${usd4(total * stepsAtMost * args.budget)} (--budget ${usd4(args.budget)} each step)`,
+    `bench ${args.name} · ${args.label}: ${String(args.warmup)} warm-up + ${String(args.runs)} run(s) in ${p.work}, up to ${usd4(total * stepsAtMost * args.budget)} (--budget ${usd4(args.budget)} each step)`,
   );
-  const ctx: RunContext = { args, prompts, cwd: work, scratch, env, claudeArgs, log };
   const runs: Array<BenchRun> = [];
   for (let i = 0; i < total; i++) {
     const warmup = i < args.warmup;
-    if (!args.inPlace) resetWorktree(top as string, work, (snapshot as { commit: string }).commit);
     const name = warmup
       ? `warm-up ${String(i + 1)}/${String(args.warmup)}`
       : `run ${String(i + 1 - args.warmup)}/${String(args.runs)}`;
-    const run = runOnce(ctx, warmup, name);
+    const run = runPrepared(p, warmup, name);
     runs.push(run);
     log(`  ${name} · ${facts(run)} · ${run.problem === null ? "ok" : `dropped: ${run.problem}`}`);
   }
   const replaced = listLabels(args.name).find((file) => file.label === args.label);
-  saveLabel({
-    schemaVersion: BENCH_SCHEMA,
-    name: args.name,
-    label: args.label,
-    createdAt: new Date().toISOString(),
-    prompt: prompts.join("\n---\n"),
-    fingerprint,
-    runs,
-    recipe: recipeOf(args, prompts),
-  });
+  saveRuns(p, runs);
   if (replaced !== undefined)
     log(`replaced the earlier ${args.label} (${String(replaced.runs.length)} runs)`);
   const counted = runs.filter((run) => !run.warmup && run.ok).length;
@@ -442,6 +483,171 @@ export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) =>
     `saved ${labelFile(args.name, args.label)}: ${String(counted)} of ${String(args.runs)} run(s) count`,
   );
   return counted > 0 ? 0 : 1;
+}
+
+/** `<package>/assets/bench`: the fixture repo, the graded cases and their hidden checks. */
+export const suiteAssets = (): string => path.join(assetsDir(), "bench");
+
+export function loadCases(assets: string): ReadonlyArray<SuiteCase> {
+  const file = JSON.parse(readFileSync(path.join(assets, "cases.json"), "utf8")) as {
+    cases: ReadonlyArray<SuiteCase>;
+  };
+  return file.cases;
+}
+
+/** A fresh git repo of the fixture: same files and commit every time, so every suite run starts alike. */
+function makeFixture(source: string, dest: string): void {
+  rmSync(dest, { recursive: true, force: true });
+  cpSync(source, dest, { recursive: true });
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "cc-spend bench",
+    GIT_AUTHOR_EMAIL: "bench@cc-spend.invalid",
+    GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+    GIT_COMMITTER_NAME: "cc-spend bench",
+    GIT_COMMITTER_EMAIL: "bench@cc-spend.invalid",
+    GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+  };
+  git(["init", "-q"], dest, env);
+  git(["add", "-A"], dest, env);
+  git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "fixture"], dest, env);
+}
+
+/** The `bench run` args of one case in one arm. The /spec arm plans, then runs tasks until the spec is done. */
+export function suiteRunArgs(
+  suite: BenchSuiteArgs,
+  c: SuiteCase,
+  arm: BenchArm,
+  assets: string,
+  specTool: string,
+): BenchRunArgs {
+  const name = `${suite.name}.${c.id}`;
+  const scratch = path.join(benchDir(name), "scratch");
+  const spec = arm === "spec";
+  return {
+    kind: "run",
+    name,
+    label: `${suite.label}.${arm}`,
+    steps: spec
+      ? [
+          { kind: "text", value: `/spec ${c.prompt}`, model: suite.planModel },
+          {
+            kind: "text",
+            value: `Follow the main.md of the only spec folder under ${scratch}: run the next task on this session model (benchmark: no model switch), then stop.`,
+          },
+        ]
+      : [{ kind: "text", value: c.prompt }],
+    until: spec
+      ? `node ${JSON.stringify(specTool)} --spec "$(ls -d "$CC_SPEND_BENCH_SCRATCH"/*/ | head -1)" resume | grep -q "^Spec done"`
+      : null,
+    maxSteps: suite.maxSteps,
+    runs: suite.runs,
+    warmup: 0,
+    model: suite.model,
+    budget: suite.budget,
+    check: `node --test && node ${JSON.stringify(path.join(assets, "checks", c.check))}`,
+    claude: suite.claude,
+    env: spec ? { SPEC_HOME: scratch, ...suite.env } : suite.env,
+    inPlace: false,
+    claudeArgs: suite.claudeArgs,
+    baseline: null,
+    given: [],
+  };
+}
+
+/** Same recipe but for the number of runs, which a top-up changes. */
+const sameRecipe = (a: BenchRecipe | undefined, b: BenchRecipe): boolean =>
+  a !== undefined && JSON.stringify({ ...a, runs: 0 }) === JSON.stringify({ ...b, runs: 0 });
+
+const counted = (runs: ReadonlyArray<BenchRun>): number =>
+  runs.filter((run) => !run.warmup && run.ok).length;
+
+/**
+ * `bench suite`: every case × arm on a fresh fixture repo, interleaved (round 1 of every case and arm, then
+ * round 2…) so cache warmth and time of day hit every arm alike. A label kept from an earlier suite run
+ * with the same fingerprint and recipe is topped up, not run again. Round 1 with no counted run in some
+ * case × arm stops the suite (the rest would be paid for nothing). Each run saves its label at once.
+ */
+export function runSuite(
+  args: BenchSuiteArgs,
+  log: (line: string) => void,
+  assets = suiteAssets(),
+): { readonly code: number; readonly report: string } {
+  const all = loadCases(assets);
+  const unknown = args.cases.filter((id) => !all.some((c) => c.id === id));
+  if (unknown.length > 0) {
+    throw new Error(
+      `bench suite has no case ${unknown.join(", ")} (has: ${all.map((c) => c.id).join(", ")})`,
+    );
+  }
+  const cases = args.cases.length === 0 ? all : all.filter((c) => args.cases.includes(c.id));
+  const specTool = path.join(homedir(), ".claude", "skills", "spec", "spec-tool.mjs");
+  if (args.arms.includes("spec") && !existsSync(specTool)) {
+    throw new Error(`the /spec arm needs the /spec skill (${specTool}): run cc-spend init`);
+  }
+  const fixture = path.join(benchDir(args.name), "fixture");
+  makeFixture(path.join(assets, "fixture"), fixture);
+  const jobs = cases.flatMap((c) =>
+    args.arms.map((arm) => {
+      const p = prepareBench(suiteRunArgs(args, c, arm, assets, specTool), fixture, log);
+      const kept = listLabels(p.args.name).find(
+        (label) =>
+          label.label === p.args.label &&
+          JSON.stringify(label.fingerprint) === JSON.stringify(p.fingerprint) &&
+          sameRecipe(label.recipe, recipeOf(p.args, p.prompts)),
+      );
+      return { c, arm, p, runs: [...(kept?.runs ?? [])] };
+    }),
+  );
+  const steps = (arm: BenchArm): number => (arm === "spec" ? args.maxSteps : 1);
+  const todo = jobs.reduce(
+    (sum, job) => sum + Math.max(0, args.runs - counted(job.runs)) * steps(job.arm),
+    0,
+  );
+  log(
+    `bench suite ${args.name} · ${args.label}: ${String(cases.length)} case(s) × ${args.arms.join(" + ")} × ${String(args.runs)} run(s), model ${args.model}, up to ${usd4(todo * args.budget)} (--budget ${usd4(args.budget)} each step)`,
+  );
+  for (let round = 0; round < args.runs; round++) {
+    for (const job of jobs) {
+      if (counted(job.runs) > round) continue;
+      const run = runPrepared(job.p, false, `${job.c.id} ${job.arm} run ${String(round + 1)}`);
+      job.runs.push(run);
+      saveRuns(job.p, job.runs);
+      log(
+        `  ${job.c.id} ${job.arm} run ${String(round + 1)}/${String(args.runs)} · ${facts(run)} · ${run.problem === null ? "ok" : `dropped: ${run.problem}`}`,
+      );
+    }
+    const dead = jobs.filter((job) => counted(job.runs) === 0);
+    if (round === 0 && dead.length > 0) {
+      return {
+        code: 1,
+        report: `bench suite ${args.name}: stopped after round 1, no run counted for ${dead.map((job) => `${job.c.id} ${job.arm}`).join(", ")}`,
+      };
+    }
+  }
+  return {
+    code: 0,
+    report: curveBench(
+      { kind: "curve", name: args.name, format: "text", baseline: args.baseline },
+      assets,
+    ),
+  };
+}
+
+/** `bench curve`: what every label of a suite cost on each case, as a table and chart (or JSON, Mermaid). */
+export function curveBench(args: BenchCurveArgs, assets = suiteAssets()): string {
+  const entries = loadCases(assets)
+    .map((c) => ({ case: c, labels: listLabels(`${args.name}.${c.id}`) }))
+    .filter((entry) => entry.labels.length > 0);
+  const points = curvePoints(entries);
+  if (points.length === 0) {
+    throw new Error(
+      `bench suite ${args.name} has no counted run: cc-spend bench suite ${args.name}`,
+    );
+  }
+  if (args.format === "json") return JSON.stringify(points, null, 2);
+  if (args.format === "mermaid") return mermaidCurve(points).join("\n");
+  return renderCurve(args.name, points, args.baseline).join("\n");
 }
 
 /** Repo paths that differ between two labels' snapshots; empty when git cannot tell (worktree gone). */

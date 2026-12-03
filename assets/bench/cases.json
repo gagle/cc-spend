@@ -1,0 +1,40 @@
+{
+  "about": "Graded tasks on the fixture in ./fixture. complexity: 1 = one small change in one file, 5 = several features across every file. Each check runs the fixture's own tests, then a hidden acceptance test in ./checks.",
+  "cases": [
+    {
+      "id": "c1",
+      "complexity": 1,
+      "summary": "1 command, 1 file",
+      "check": "c1.mjs",
+      "prompt": "In this tasks CLI, add a `count` command: `count` prints the number of open tasks, `count --all` the number of all tasks (run returns { code: 0, out: \"2\" }). Add a test. Tests: npm test."
+    },
+    {
+      "id": "c2",
+      "complexity": 2,
+      "summary": "1 option, 3 files",
+      "check": "c2.mjs",
+      "prompt": "In this tasks CLI, add task priority. `add <title> --priority <high|normal|low>` (default normal) stores `priority` on the task; the flag is not part of the title. Any other value: run returns { code: 1, out: \"invalid priority: <value>\" } and saves nothing. `list` shows a high-priority task with `!` right after its id: `[ ] 3! Pay rent`. Add tests. Tests: npm test."
+    },
+    {
+      "id": "c3",
+      "complexity": 3,
+      "summary": "1 feature, 5 files + docs",
+      "check": "c3.mjs",
+      "prompt": "In this tasks CLI, add due dates. `add <title> --due YYYY-MM-DD` stores `due`; the flag is not part of the title. A value that is not a real calendar date: run returns { code: 1, out: \"invalid date: <value>\" } and saves nothing. `list` sorts tasks by due date, earliest first, tasks without a due date last, id order among equal dates, and shows the date after the title: `[ ] 2 Pay rent (due 2026-01-31)`. `list --overdue` shows only open tasks due before today (local date). Add tests and document both options in README.md. Tests: npm test."
+    },
+    {
+      "id": "c4",
+      "complexity": 4,
+      "summary": "2 features, 5 files + docs",
+      "check": "c4.mjs",
+      "prompt": "In this tasks CLI, add due dates and tags. (1) `add <title> --due YYYY-MM-DD` stores `due`; a value that is not a real calendar date: run returns { code: 1, out: \"invalid date: <value>\" } and saves nothing. `list` sorts tasks by due date, earliest first, tasks without a due date last, id order among equal dates. `list --overdue` shows only open tasks due before today (local date). (2) `add <title> --tag <name>` (repeatable) stores `tags`: an array, lowercased, no duplicates, in the order given. `list --tag <name>` shows only tasks with that tag (case-insensitive). No flag is part of the title. Line format: `[ ] 2 Pay rent #home #bills (due 2026-01-31)`: tags after the title, then the due date; leave out what a task does not have. Add tests and document every option in README.md. Tests: npm test."
+    },
+    {
+      "id": "c5",
+      "complexity": 5,
+      "summary": "5 features, every file + docs",
+      "check": "c5.mjs",
+      "prompt": "In this tasks CLI, add five things. (1) Priority: `add <title> --priority <high|normal|low>` (default normal) stores `priority`; any other value: run returns { code: 1, out: \"invalid priority: <value>\" } and saves nothing. (2) Due dates: `add <title> --due YYYY-MM-DD` stores `due`; a value that is not a real calendar date: run returns { code: 1, out: \"invalid date: <value>\" } and saves nothing; `list` sorts tasks by due date, earliest first, tasks without a due date last, id order among equal dates; `list --overdue` shows only open tasks due before today (local date). (3) Tags: `add <title> --tag <name>` (repeatable) stores `tags`: an array, lowercased, no duplicates, in the order given; `list --tag <name>` shows only tasks with that tag (case-insensitive). (4) `find <text>`: every task, done or not, whose title contains the text (case-insensitive), in id order, same line format as list; none: `no tasks`. (5) `export --csv`: a header `id,title,done,priority,due,tags`, then one line per task in id order; done is `true` or `false`, tags joined with `;`, an empty field when a task has no value, a title with a comma or a double quote wrapped in double quotes with inner quotes doubled. No flag is part of a title. Line format: `[ ] 2! Pay rent #home #bills (due 2026-01-31)`: `!` after the id for high priority, tags after the title, then the due date; leave out what a task does not have. Add tests and document every command and option in README.md. Tests: npm test."
+    }
+  ]
+}
