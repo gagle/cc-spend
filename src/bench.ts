@@ -28,6 +28,23 @@ export interface BenchRunArgs {
   readonly env: Readonly<Record<string, string>>;
   readonly inPlace: boolean;
   readonly claudeArgs: ReadonlyArray<string>;
+  readonly baseline: string | null; // repeat this label's recipe, then compare against it
+  readonly given: ReadonlyArray<string>; // flags typed on the command line ("--" for claude args)
+}
+
+/** What a label ran, saved with it so a later `--baseline` run repeats it exactly. */
+export interface BenchRecipe {
+  readonly steps: ReadonlyArray<string>; // prompt texts (files already read)
+  readonly until: string | null;
+  readonly maxSteps: number;
+  readonly runs: number;
+  readonly warmup: number;
+  readonly model: string | null;
+  readonly budget: number;
+  readonly check: string | null;
+  readonly env: Readonly<Record<string, string>>;
+  readonly inPlace: boolean;
+  readonly claudeArgs: ReadonlyArray<string>;
 }
 
 export interface BenchCompareArgs {
@@ -71,6 +88,8 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
   let inPlace = false;
   const env: Record<string, string> = {};
   let claudeArgs: ReadonlyArray<string> = [];
+  let baseline: string | null = null;
+  const given = new Set<string>();
   const int = (value: string | undefined, min: number, max: number): number | null => {
     const n = Number(value);
     return Number.isInteger(n) && n >= min && n <= max ? n : null;
@@ -78,10 +97,12 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] as string;
     const value = (): string => rest[++i] ?? "";
+    given.add(arg);
     if (arg === "--") {
       claudeArgs = rest.slice(i + 1);
       break;
     } else if (arg === "--label") label = value();
+    else if (arg === "--baseline") baseline = value();
     else if (arg === "--prompt" || arg === "--prompt-file") {
       const step = value();
       if (step === "") return `${arg} needs a value`;
@@ -116,8 +137,12 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
   if (label === null || !NAME_RE.test(label)) {
     return "bench run needs --label: lowercase letters, digits, . _ - (up to 64)";
   }
-  if (steps.length === 0) {
-    return "bench run needs --prompt <text> or --prompt-file <path> (repeat for steps)";
+  if (baseline !== null && !NAME_RE.test(baseline)) {
+    return "--baseline needs a label: lowercase letters, digits, . _ - (up to 64)";
+  }
+  if (baseline === label) return "--baseline must name another label than --label";
+  if (steps.length === 0 && baseline === null) {
+    return "bench run needs --prompt <text> or --prompt-file <path> (repeat for steps), or --baseline <label>";
   }
   if (maxSteps !== null && until === null) return "--max-steps needs --until";
   if (model === "" || check === "" || claude === "" || until === "") {
@@ -139,6 +164,50 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
     env,
     inPlace,
     claudeArgs,
+    baseline,
+    given: [...given],
+  };
+}
+
+/** The recipe a run saves with its label: what `--baseline` repeats. */
+export function recipeOf(args: BenchRunArgs, prompts: ReadonlyArray<string>): BenchRecipe {
+  const { until, maxSteps, runs, warmup, model, budget, check, env, inPlace, claudeArgs } = args;
+  return {
+    steps: prompts,
+    until,
+    maxSteps,
+    runs,
+    warmup,
+    model,
+    budget,
+    check,
+    env,
+    inPlace,
+    claudeArgs,
+  };
+}
+
+/**
+ * `--baseline`: the baseline's recipe, with every flag typed on this command line on top. `--env`
+ * adds to the baseline's env; a prompt typed here replaces its steps (and makes the labels not
+ * comparable, which the verdict says).
+ */
+export function withBaseline(args: BenchRunArgs, recipe: BenchRecipe): BenchRunArgs {
+  const typed = (flag: string): boolean => args.given.includes(flag);
+  return {
+    ...args,
+    steps:
+      args.steps.length > 0 ? args.steps : recipe.steps.map((value) => ({ kind: "text", value })),
+    until: typed("--until") ? args.until : recipe.until,
+    maxSteps: typed("--max-steps") ? args.maxSteps : recipe.maxSteps,
+    runs: typed("--runs") ? args.runs : recipe.runs,
+    warmup: typed("--warmup") ? args.warmup : recipe.warmup,
+    model: typed("--model") ? args.model : recipe.model,
+    budget: typed("--budget") ? args.budget : recipe.budget,
+    check: typed("--check") ? args.check : recipe.check,
+    env: { ...recipe.env, ...args.env },
+    inPlace: typed("--in-place") || recipe.inPlace,
+    claudeArgs: typed("--") ? args.claudeArgs : recipe.claudeArgs,
   };
 }
 
@@ -409,6 +478,7 @@ export interface BenchLabel {
   readonly prompt: string;
   readonly fingerprint: Fingerprint;
   readonly runs: ReadonlyArray<BenchRun>;
+  readonly recipe?: BenchRecipe; // absent in labels saved before --baseline
 }
 
 /** Why a finished run does not count, or null when it does. */

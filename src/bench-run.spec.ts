@@ -35,6 +35,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const mode = process.env.FAKE_MODE || "ok";
+const cacheWrite = Number(process.env.FAKE_CW || 1000);
 if (args[0] === "--version") {
   console.log(mode === "nover" ? "unknown" : "2.1.999 (Claude Code)");
   process.exit(0);
@@ -55,7 +56,7 @@ if (mode !== "notranscript") {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, id + ".jsonl"), JSON.stringify({
     type: "assistant", requestId: "r1", sessionId: id, timestamp: new Date().toISOString(),
-    message: { id: "m1", model: "claude-haiku-5-5", usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 1000 },
+    message: { id: "m1", model: "claude-haiku-5-5", usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: cacheWrite },
       content: [{ type: "tool_use", name: "Read" }] },
   }) + "\\n");
 }
@@ -98,6 +99,8 @@ function args(over: Partial<BenchRunArgs> = {}): BenchRunArgs {
     warmup: 1,
     model: null,
     budget: 0.5,
+    baseline: null,
+    given: [],
     check: null,
     claude,
     env: {},
@@ -463,6 +466,63 @@ describe("compareBench", () => {
     );
     writeFileSync(path.join(benchDir("spec"), "notes.txt"), "x");
     expect(listLabels("spec")).toEqual([]);
+  });
+});
+
+describe("runAgainstBaseline", () => {
+  const base = (): BenchRunArgs =>
+    args({ model: "haiku", runs: 2, warmup: 0, claudeArgs: ["--x"], env: { BENCH_X: "7" } });
+  const again = (over: Partial<BenchRunArgs> = {}): BenchRunArgs =>
+    args({ label: "try", steps: [], runs: 9, baseline: "base", ...over });
+
+  it("repeats the baseline's recipe, saves the label, compares", async () => {
+    const { runBench, runAgainstBaseline, listLabels } = await fresh();
+    expect(() => runAgainstBaseline(again(), repo, () => undefined)).toThrow(
+      "bench spec has no label base (has: none)",
+    );
+    runBench(base(), repo, () => undefined);
+    expect(listLabels("spec")[0]?.recipe).toMatchObject({ steps: ["hello"], model: "haiku" });
+    writeFileSync(logFile, "");
+    const same = runAgainstBaseline(again(), repo, () => undefined);
+    expect(same.code).toBe(0);
+    expect(same.report).toContain("bench spec: base (2 runs) → try (2 runs)");
+    expect(same.report).toContain("verdict: no clear change");
+    for (const call of calls()) {
+      expect(call).toMatchObject({ prompt: "hello", extra: "7" });
+      expect(call.args).toEqual(expect.arrayContaining(["--model", "haiku", "--x"]));
+    }
+  }, 20_000);
+
+  it("exit 1 when the change costs more or no run counts; 0 when it costs less", async () => {
+    const { runBench, runAgainstBaseline } = await fresh();
+    runBench(base(), repo, () => undefined);
+    vi.stubEnv("FAKE_CW", "9000");
+    const more = runAgainstBaseline(again(), repo, () => undefined);
+    expect(more.code).toBe(1);
+    expect(more.report).toContain("verdict: consumes more");
+
+    vi.stubEnv("FAKE_CW", "10");
+    expect(runAgainstBaseline(again(), repo, () => undefined).code).toBe(0);
+
+    vi.stubEnv("FAKE_MODE", "denied");
+    expect(runAgainstBaseline(again(), repo, () => undefined)).toEqual({
+      code: 1,
+      report: "bench spec · try: no run counted, nothing to compare",
+    });
+  }, 20_000);
+
+  it("a label saved before --baseline cannot be repeated", async () => {
+    const { runBench, runAgainstBaseline, benchDir } = await fresh();
+    runBench(args({ runs: 1, warmup: 0 }), repo, () => undefined);
+    const file = path.join(benchDir("spec"), "base.json");
+    const { recipe: _recipe, ...old } = JSON.parse(readFileSync(file, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    writeFileSync(file, JSON.stringify(old));
+    expect(() => runAgainstBaseline(again(), repo, () => undefined)).toThrow(
+      "label base was saved before --baseline existed",
+    );
   });
 });
 

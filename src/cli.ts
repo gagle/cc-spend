@@ -36,7 +36,9 @@ Operations:
                     (repeat for steps: each a new session in the same folder, summed), --until "<cmd>"
                     (repeat the last step until it passes), --max-steps <N> (10), --runs <N> (3),
                     --warmup <N> (1), --model <m>, --budget <$> (2 per step), --check "<cmd>" (must
-                    pass), --env NAME=value, --claude <path>, --in-place, -- <claude args>
+                    pass), --env NAME=value, --claude <path>, --in-place, -- <claude args>.
+                    --baseline <label>: repeat that label's prompt and flags (flags typed here win),
+                    then compare; exit 1 when the change consumes more
   bench compare <name> [<a> <b>]
                     Did the change consume less? Medians, Δ, what changed, verdict. --json
   repeats [period]  Tool calls the model repeated (same or same shape): count, est. $, the inputs that
@@ -467,6 +469,13 @@ async function dispatch(argv: ReadonlyArray<string>): Promise<number> {
     if (args.kind === "compare") {
       console.log(run.compareBench(args));
       return 0;
+    }
+    if (args.baseline !== null) {
+      const outcome = run.runAgainstBaseline(args, process.cwd(), (line) => {
+        console.error(line);
+      });
+      console.log(outcome.report);
+      return outcome.code;
     }
     return run.runBench(args, process.cwd(), (line) => {
       console.error(line);

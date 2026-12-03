@@ -55,7 +55,9 @@ vi.mock("./refresh.js", () => ({
 
 const runBenchMock = vi.fn();
 const compareBenchMock = vi.fn();
+const runAgainstBaselineMock = vi.fn();
 vi.mock("./bench-run.js", () => ({
+  runAgainstBaseline: (...args: Array<unknown>) => runAgainstBaselineMock(...args) as unknown,
   runBench: (...args: Array<unknown>) => runBenchMock(...args) as unknown,
   compareBench: (...args: Array<unknown>) => compareBenchMock(...args) as unknown,
 }));
@@ -497,6 +499,20 @@ describe("bench", () => {
     expect(errors).toHaveBeenCalledWith("progress");
     expect(await runCli(["bench", "compare", "spec"])).toBe(0);
     expect(log).toHaveBeenCalledWith("table");
+    runAgainstBaselineMock.mockImplementation(
+      (_args: unknown, _cwd: unknown, say: (line: string) => void) => {
+        say("baseline progress");
+        return { code: 1, report: "vs base" };
+      },
+    );
+    expect(await runCli(["bench", "run", "spec", "--label", "try", "--baseline", "base"])).toBe(1);
+    expect(runAgainstBaselineMock).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "try", baseline: "base" }),
+      process.cwd(),
+      expect.any(Function),
+    );
+    expect(errors).toHaveBeenCalledWith("baseline progress");
+    expect(log).toHaveBeenCalledWith("vs base");
     await expect(runCli(["bench", "walk"])).rejects.toThrow("bench needs run or compare");
   });
 });

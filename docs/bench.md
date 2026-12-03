@@ -20,6 +20,10 @@ bench run <name> --label <l> (--prompt <text> | --prompt-file <path>)…  [--unt
   ├─ --check "<cmd>" in the same folder after the last step
   └─ ~/.config/cc-spend/bench/<name>/<label>.json   (a later run of the label replaces it)
 
+bench run <name> --label <new> --baseline <old> [flags]
+  └─ <old>'s recipe (prompts, until, model, runs, check, env, claude args) + flags typed now
+     → bench run as above → compare <old> <new> on stdout · exit 1: consumes more / not comparable / no run counted
+
 bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
   └─ medians of the runs that count · Δ · tools · $ by skill · what changed · verdict
 ```
@@ -59,6 +63,52 @@ bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
 - A run **counts** (`runProblem`) when the result is `success`, nothing was denied, the transcript was
   found, `--until` passed and `--check` exited 0. Headless runs cannot answer a permission prompt: pass a permission mode
   after `--`.
+
+## Baseline (`--baseline`)
+
+For improving a harness (skills, CLAUDE.md, hooks, MCP servers, env): measure a real task once, then
+re-measure after each change with one short command.
+
+```sh
+cc-spend bench run my-task --label base --prompt "<a real task>" --runs 5 --check "pnpm test" \
+  -- --permission-mode bypassPermissions          # once
+# change a skill, CLAUDE.md, a hook, an env var…
+cc-spend bench run my-task --label try1 --baseline base   # same prompt and flags, then the verdict
+```
+
+- Every label saves its **recipe** (`BenchRecipe`, `recipeOf`): the prompt texts (files already read),
+  `--until`, `--max-steps`, `--runs`, `--warmup`, `--model`, `--budget`, `--check`, `--env`, `--in-place`,
+  the claude args. `--claude` is not kept (a path on one machine).
+- `withBaseline`: a flag typed on the `--baseline` command line wins; `--env` adds to the baseline's env;
+  claude args after `--` replace the baseline's. A `--prompt` typed here replaces the steps, so the
+  verdict says `not comparable`.
+- `runAgainstBaseline` prints the comparison on stdout (progress on stderr). Exit 0 on `consumes less`
+  and `no clear change`, 1 on `consumes more`, `not comparable`, or no run counted: a CI step or a script
+  can stop a change that costs more.
+- A label saved before recipes existed cannot be a baseline: run it again with its prompt.
+
+## Reproduce the README numbers
+
+Clean env (no proxy, no user alias), Opus, `--check` must pass for a run to count. The `/spec` arm, from
+this repo (`<spec-tool.mjs>` is `~/.claude/skills/spec/spec-tool.mjs`, `<scratch>` is
+`~/.config/cc-spend/bench/spec-vs-direct/scratch`):
+
+```sh
+cc-spend bench run spec-vs-direct --label direct --prompt "<request>" \
+  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
+  -- --permission-mode bypassPermissions
+cc-spend bench run spec-vs-direct --label spec --prompt "/spec <request>" \
+  --prompt "Follow the main.md of the only spec folder under <scratch>: run the next task, then stop." \
+  --until 'node <spec-tool.mjs> --spec "$(ls -d "$CC_SPEND_BENCH_SCRATCH"/*/ | head -1)" resume | grep -q "Spec done"' \
+  --max-steps 12 --env SPEC_HOME=<scratch> \
+  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
+  -- --permission-mode bypassPermissions
+cc-spend bench compare spec-vs-direct direct spec
+```
+
+Subagent model: a clone with three Explore subagents in the prompt, user hooks off
+(`-- --settings '{"disableAllHooks":true}'`), labels `opus` and `sonnet-force`, the second with
+`--env CLAUDE_CODE_SUBAGENT_MODEL=sonnet --env CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, 5 runs each.
 
 ## Metrics (`METRICS`)
 

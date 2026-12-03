@@ -114,7 +114,9 @@ Read-only. See `docs/live.md`.
 snapshot of the working copy and saves every metric (repeat `--prompt` for ordered steps, `--until "<cmd>"`
 to repeat the last one until a command passes; the steps sum into the run); apply a change, run it again under another label;
 `bench compare <name>` prints medians, Δ, tools, $ by skill, what changed and the verdict (`consumes
-less`, `consumes more`, `no clear change`). See `docs/bench.md`.
+less`, `consumes more`, `no clear change`). `bench run <name> --label <new> --baseline <old>` repeats the
+old label's prompt and flags (flags typed now win), then compares; exit 1 when the change consumes more.
+See `docs/bench.md`.
 
 ## `cc-spend repeats`
 

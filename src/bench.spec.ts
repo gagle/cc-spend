@@ -2,18 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   type BenchLabel,
+  type BenchRecipe,
   type BenchRun,
+  type BenchRunArgs,
   compareLabels,
   type Fingerprint,
   fingerprintDiff,
   median,
   parseBenchArgs,
   parseResult,
+  recipeOf,
   renderComparison,
   runProblem,
   sumSteps,
   type TranscriptMetrics,
   transcriptMetrics,
+  withBaseline,
 } from "./bench.js";
 
 const T0 = Date.parse("2026-11-26T10:00:00.000Z");
@@ -60,6 +64,8 @@ describe("parseBenchArgs", () => {
       env: {},
       inPlace: false,
       claudeArgs: [],
+      baseline: null,
+      given: ["--label", "--prompt"],
     });
     expect(
       parseBenchArgs([
@@ -124,7 +130,11 @@ describe("parseBenchArgs", () => {
     expect(run("--prompt", "x")).toMatch(/needs --label/);
     expect(run("--label", "UP", "--prompt", "x")).toMatch(/needs --label/);
     expect(run("--label", "a")).toBe(
-      "bench run needs --prompt <text> or --prompt-file <path> (repeat for steps)",
+      "bench run needs --prompt <text> or --prompt-file <path> (repeat for steps), or --baseline <label>",
+    );
+    expect(run("--label", "a", "--baseline", "Bad")).toMatch(/--baseline needs a label/);
+    expect(run("--label", "a", "--baseline", "a")).toBe(
+      "--baseline must name another label than --label",
     );
     expect(run("--label", "a", "--prompt", "")).toBe("--prompt needs a value");
     expect(run("--label", "a", "--prompt", "x", "--prompt-file")).toBe(
@@ -172,6 +182,114 @@ describe("parseBenchArgs", () => {
     expect(parseBenchArgs(["compare", "spec", "x"])).toMatch(/two labels or none/);
     expect(parseBenchArgs(["compare", "spec", "x", "y", "z"])).toMatch(/two labels or none/);
     expect(parseBenchArgs(["compare", "spec", "--x"])).toBe("Unknown bench compare argument: --x");
+  });
+});
+
+describe("--baseline", () => {
+  const recipe: BenchRecipe = {
+    steps: ["plan", "go on"],
+    until: "pnpm test",
+    maxSteps: 6,
+    runs: 5,
+    warmup: 0,
+    model: "opus",
+    budget: 4,
+    check: "pnpm lint",
+    env: { A: "1", B: "1" },
+    inPlace: false,
+    claudeArgs: ["--permission-mode", "bypassPermissions"],
+  };
+
+  it("parse: no prompt needed; the typed flags are listed", () => {
+    expect(
+      parseBenchArgs(["run", "spec", "--label", "try", "--baseline", "base", "--model", "sonnet"]),
+    ).toMatchObject({ steps: [], baseline: "base", given: ["--label", "--baseline", "--model"] });
+  });
+
+  it("withBaseline: the recipe, typed flags on top, env merged", () => {
+    const typed = parseBenchArgs([
+      "run",
+      "spec",
+      "--label",
+      "try",
+      "--baseline",
+      "base",
+      "--env",
+      "B=2",
+    ]) as BenchRunArgs;
+    expect(withBaseline(typed, recipe)).toMatchObject({
+      label: "try",
+      steps: [
+        { kind: "text", value: "plan" },
+        { kind: "text", value: "go on" },
+      ],
+      until: "pnpm test",
+      maxSteps: 6,
+      runs: 5,
+      warmup: 0,
+      model: "opus",
+      budget: 4,
+      check: "pnpm lint",
+      env: { A: "1", B: "2" },
+      inPlace: false,
+      claudeArgs: ["--permission-mode", "bypassPermissions"],
+    });
+    const all = parseBenchArgs([
+      "run",
+      "spec",
+      "--label",
+      "try",
+      "--baseline",
+      "base",
+      "--prompt",
+      "other",
+      "--until",
+      "true",
+      "--max-steps",
+      "2",
+      "--runs",
+      "1",
+      "--warmup",
+      "2",
+      "--model",
+      "sonnet",
+      "--budget",
+      "1",
+      "--check",
+      "true",
+      "--in-place",
+      "--",
+      "--x",
+    ]) as BenchRunArgs;
+    expect(withBaseline(all, recipe)).toMatchObject({
+      steps: [{ kind: "text", value: "other" }],
+      until: "true",
+      maxSteps: 2,
+      runs: 1,
+      warmup: 2,
+      model: "sonnet",
+      budget: 1,
+      check: "true",
+      inPlace: true,
+      claudeArgs: ["--x"],
+    });
+  });
+
+  it("recipeOf keeps what the run used, prompts as text", () => {
+    const typed = parseBenchArgs(["run", "spec", "--label", "a", "--prompt-file", "p.md"]);
+    expect(recipeOf(typed as BenchRunArgs, ["from file"])).toEqual({
+      steps: ["from file"],
+      until: null,
+      maxSteps: 10,
+      runs: 3,
+      warmup: 1,
+      model: null,
+      budget: 2,
+      check: null,
+      env: {},
+      inPlace: false,
+      claudeArgs: [],
+    });
   });
 });
 

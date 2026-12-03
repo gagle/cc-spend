@@ -25,10 +25,12 @@ import {
   compareLabels,
   type Fingerprint,
   parseResult,
+  recipeOf,
   renderComparison,
   runProblem,
   sumSteps,
   transcriptMetrics,
+  withBaseline,
 } from "./bench.js";
 import { CONFIG_ROOT_DIR } from "./config.js";
 import { sessionFiles } from "./session-report.js";
@@ -431,6 +433,7 @@ export function runBench(args: BenchRunArgs, cwd: string, log: (line: string) =>
     prompt: prompts.join("\n---\n"),
     fingerprint,
     runs,
+    recipe: recipeOf(args, prompts),
   });
   if (replaced !== undefined)
     log(`replaced the earlier ${args.label} (${String(replaced.runs.length)} runs)`);
@@ -455,18 +458,50 @@ function changedRepoFiles(name: string, a: BenchLabel, b: BenchLabel): ReadonlyA
   }
 }
 
+/** One label of a bench; the error lists the labels it has. */
+function findLabel(labels: ReadonlyArray<BenchLabel>, name: string, label: string): BenchLabel {
+  const file = labels.find((entry) => entry.label === label);
+  if (file === undefined) {
+    throw new Error(
+      `bench ${name} has no label ${label} (has: ${labels.map((l) => l.label).join(", ") || "none"})`,
+    );
+  }
+  return file;
+}
+
+/**
+ * `bench run --baseline <b>`: repeat the baseline label's recipe (prompt steps, model, runs, check,
+ * env, claude args) with the flags typed now on top, save the new label, then compare it against
+ * the baseline. Exit 1 when no run counts, the change consumes more, or the labels cannot compare.
+ */
+export function runAgainstBaseline(
+  args: BenchRunArgs,
+  cwd: string,
+  log: (line: string) => void,
+): { readonly code: number; readonly report: string } {
+  const labels = listLabels(args.name);
+  const base = findLabel(labels, args.name, args.baseline as string);
+  if (base.recipe === undefined) {
+    throw new Error(
+      `bench ${args.name} label ${base.label} was saved before --baseline existed: run it again with its prompt`,
+    );
+  }
+  if (runBench(withBaseline(args, base.recipe), cwd, log) !== 0) {
+    return {
+      code: 1,
+      report: `bench ${args.name} · ${args.label}: no run counted, nothing to compare`,
+    };
+  }
+  const b = findLabel(listLabels(args.name), args.name, args.label);
+  const comparison = compareLabels(base, b, changedRepoFiles(args.name, base, b));
+  const fails = comparison.verdict !== "less" && comparison.verdict !== "noise";
+  return { code: fails ? 1 : 0, report: renderComparison(comparison).join("\n") };
+}
+
 /** `bench compare`: the two named labels, or the oldest against the newest. */
 export function compareBench(args: BenchCompareArgs): string {
   const labels = listLabels(args.name);
-  const find = (label: string): BenchLabel => {
-    const file = labels.find((entry) => entry.label === label);
-    if (file === undefined) {
-      throw new Error(
-        `bench ${args.name} has no label ${label} (has: ${labels.map((l) => l.label).join(", ") || "none"})`,
-      );
-    }
-    return file;
-  };
+  const find = (label: string): BenchLabel => findLabel(labels, args.name, label);
   let a: BenchLabel;
   let b: BenchLabel;
   if (args.a !== null && args.b !== null) {
