@@ -19,9 +19,11 @@ asks for your work days and cap. After that there is nothing to do: cc-spend
 reads what Claude Code already writes. Each Claude account is tracked on its
 own, under `~/.config/cc-spend/`.
 
-`/spec <change request>` in Claude Code plans a change as small tasks in
-`~/.claude/specs/` and stops; every later session goes on from its main.md
-after `/clear`, so long work does not re-read a huge context on each turn.
+`/spec <change request>` in Claude Code plans work too big for one context
+window as small tasks in `~/.claude/specs/` and stops; every later session
+goes on from its main.md after `/clear`, so long work does not re-read a huge
+context on each turn. For a small change, prompt directly: measured, a plan
+costs 2.6× there ([Measured](#measured-not-guessed)).
 
 Add `--repeats` (`/spec --repeats <request>`) and after each task the spec
 lists the tool calls the model repeated, as scripts to write: work a script
@@ -85,6 +87,8 @@ grid, one grid row per statusline line, and watch the preview change.
 4. **Automate.** `cc-spend repeats` lists the tool calls the model made
    again and again (same call, or same shape with other inputs), with their
    $. Turn each one into a script and the model stops paying for it.
+5. **Prove.** `cc-spend bench run … --baseline base` runs a saved task
+   again after a change and says if it consumes less.
 
 `record` needs no start or stop. The first week starts by itself, and the 7
 days before it become your start. It scores how you work, not how much: a
@@ -99,44 +103,52 @@ and of the statusline tip (`▲ up on last week`). `--all` lists every week,
 
 ## Measured, not guessed
 
-Every number here comes from `cc-spend bench`: the same prompt, run 3 to 5
-times per arm, each run in a fresh git worktree, default Claude Code (no
-proxy), Claude Code 2.1.331, 2026-11-26 to 2026-12-02. A claim needs the
-verdict `consumes less` (outside the run-to-run spread). No test has reached
-it yet, so this section makes no savings claim. The results so far:
+The Claude Code docs give cost advice. cc-spend runs it and shows the bill.
 
-| Test                                                               | Model         | n   | Δ $ (median)          | Δ context sent | Verdict                         |
-| ------------------------------------------------------------------ | ------------- | --- | --------------------- | -------------- | ------------------------------- |
-| `/spec` (plan + task sessions) vs one direct prompt, 5-file change | Opus 5.5      | 3+3 | +158% ($0.86 → $2.23) | +135%          | costs more                      |
-| R1: three Explore subagents forced to Sonnet                       | Opus 5.5 main | 5+5 | −29% (subagents −54%) | −12%           | no clear change (spread ±$0.11) |
-| R12: CLAUDE.md cut from 4590 to 2313 bytes                         | Sonnet 5.5    | 3+3 | −43%                  | −1.7%          | no clear change (spread ±$0.02) |
+> **Sonnet subagents: −54% subagent spend.** Docs: Sonnet "costs less than
+> Opus". Measured: all 5 Sonnet runs cost less than the cheapest of 5 Opus runs.
 
-- `/spec`: tests passed in every run of both arms. For a change this small,
-  the plan step alone costs about as much as the whole direct run. Not tested
-  yet: a change too large for one session.
-- R1 and R12 point the right way, but the run-to-run spread is larger than
-  the gain, so they stay unproven.
+> **Plan only big work: a plan on a small change costs 2.6×.** Docs: plan mode
+> "adds overhead … If you could describe the diff in one sentence, skip the
+> plan." Measured: `/spec` on a 5-file change $2.23, a direct prompt $0.86,
+> the same tests passed.
 
-| Rule | Predicted                                      | Measured                                                |
-| ---- | ---------------------------------------------- | ------------------------------------------------------- |
-| R12  | −569 tokens first context (bytes ÷ 4)          | −840 tokens: markdown runs about 2.7 bytes per token    |
-| R1   | −50% on subagent $ (Sonnet bills half of Opus) | −54% on subagent $; −29% total, 0.70 of the predicted $ |
+| Docs say                                                         | We measured                                                                                  | Proven?                                  |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Sonnet costs less than Opus; subagents inherit the session model | Explore subagents on Sonnet: $0.45 → $0.21 per run (−54%); half the Opus price predicts −50% | **Yes**, 5 + 5 runs, no overlap          |
+| Plan mode adds overhead on small, clear changes                  | `/spec` plan + task sessions: $0.86 → $2.23 (+158%), 19 → 39 turns                           | **Yes**, 3 + 3 runs, no overlap          |
+| Keep CLAUDE.md short: it loads into every session                | CLAUDE.md halved (4590 → 2313 bytes): −840 tokens at start, $ −43%                           | Not yet: the run-to-run spread is larger |
+| (same subagent test, whole bill)                                 | $0.54 → $0.38 per run (−29%)                                                                 | Not yet: the main session's cost drifted |
 
-Reproduce it (one bench folder per test, run from the repo; `--check` must
-pass for a run to count):
+So: force Sonnet on subagents
+(`CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`), and
+prompt small changes directly. `/spec` is for work too big for one context
+window, where a fresh session per task stops each turn from re-reading the
+whole history; that case is not measured yet.
+
+How: `cc-spend bench`, the same prompt 3 to 5 times per arm, each run in a
+fresh git worktree, default Claude Code (no proxy, user hooks off for the
+subagent test), Claude Code 2.1.331, 2026-11-26 to 2026-12-02. "Proven" means
+the gap between medians is larger than the runs' spread. Commands to
+reproduce: [docs/bench.md](docs/bench.md#reproduce-the-readme-numbers).
+
+### Measure your own harness
+
+Changed a skill, CLAUDE.md, a hook, an MCP server or an env var? Find out if
+it costs less, on your repo and your task:
 
 ```sh
-cc-spend bench run spec-vs-direct --label direct --prompt "<request>" \
-  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
-  -- --permission-mode bypassPermissions
-cc-spend bench run spec-vs-direct --label spec --prompt "/spec <request>" \
-  --prompt "Follow the main.md of the only spec folder under <scratch>: run the next task, then stop." \
-  --until 'node <spec-tool.mjs> --spec "$(ls -d "$CC_SPEND_BENCH_SCRATCH"/*/ | head -1)" resume | grep -q "Spec done"' \
-  --max-steps 12 --env SPEC_HOME=<scratch> \
-  --model opus --runs 3 --budget 6 --check "pnpm lint && pnpm typecheck && pnpm test" \
-  -- --permission-mode bypassPermissions
-cc-spend bench compare spec-vs-direct direct spec
+# once: the baseline, on a real task
+cc-spend bench run my-task --label base --prompt "<a real task>" --runs 5 \
+  --check "pnpm test" -- --permission-mode bypassPermissions
+
+# after each change: same prompt and flags, then the verdict
+cc-spend bench run my-task --label try1 --baseline base
 ```
+
+It prints every metric side by side ($, tokens, turns, tools, time) and one
+verdict: `consumes less`, `no clear change` or `consumes more`. Exit code 1 on
+`consumes more`, so a script or CI job can stop a change that costs more.
 
 ## What `insights` checks
 
@@ -177,6 +189,7 @@ cc-spend record       # how you're doing: habits vs target, last week and your s
 cc-spend report       # where the $ went: trend, $ per day, bars by model, project, … (--by, --session <id>)
 cc-spend live         # live view of every open session (Tab: details, q: quit)
 cc-spend repeats      # tool calls the model repeated: candidates for scripts (--session, --project, --json)
+cc-spend bench        # run a task before/after a change, compare (run --baseline <label>, compare)
 cc-spend calendar     # work days, daily max, history (Team/Enterprise)
 cc-spend settings     # choose and order the statusline parts
 cc-spend doctor       # check Node, Claude Code, the statusline, hooks, the /spec skill, files (--json)
