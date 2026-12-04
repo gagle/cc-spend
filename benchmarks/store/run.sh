@@ -5,6 +5,7 @@
 # --strict-mcp-config` in an empty repo); the spec arm adds only the /spec skill (`--add-dir`).
 # The spec arms run as a person would: /spec plans (and, spec only, goes on into the tasks), then each step is a fresh
 # session sent the resume line the last one printed (`--next-prompt`), until the spec is done or waits on the user.
+# BENCH_WAIT="<cmd>": run before each spec session (wait for usage-window room).
 # Usage: benchmarks/store/run.sh [runs] [arm…]   (default 1 run, arms bare spec spec-low; $10s per run on Opus)
 set -euo pipefail
 
@@ -56,11 +57,10 @@ for arm in "${arms[@]}"; do
       keep bare ;;
     spec | spec-low)
       # spec: /spec plans and goes on into the tasks; spec-low: /spec --plan-only, then every task on --effort low
-      flag="" && extra=()
-      if [ "$arm" = spec-low ]; then
-        flag="--plan-only " && extra=(--claude "$here/claude-effort.sh" --env "REAL_CLAUDE=$(command -v claude)")
-      fi
-      $cc bench run $name --label "$arm" "${common[@]}" --budget 40 ${extra[@]+"${extra[@]}"} \
+      flag="" && extra=(--claude "$here/claude-effort.sh" --env "REAL_CLAUDE=$(command -v claude)")
+      [ -n "${BENCH_WAIT:-}" ] && extra+=(--env "BENCH_WAIT=$BENCH_WAIT")
+      [ "$arm" = spec-low ] && flag="--plan-only " && extra+=(--env TASK_EFFORT=low)
+      $cc bench run $name --label "$arm" "${common[@]}" --budget 40 "${extra[@]}" \
         --prompt "/spec $flag$prompt" \
         --next-prompt "node \"$spec_tool\" --spec $spec_dir resume" \
         --until "node \"$spec_tool\" --spec $spec_dir resume | grep -qE '^Spec done|waits on the user|no task can run'" \
