@@ -20,10 +20,12 @@
 //   Warm: going on costs 0.05·C per turn; a fresh session saves 0.05·(C−F) per turn for a one-time 1.25..2·F, so it
 //   pays off only after ~(25..40)·F/(C−F) turns: at C=150k, F=40k about 9-15 turns. Hence: stay while warm.
 //   Cold: the next prompt rewrites all of C. A fresh session rewrites only F. Hence: after a break past the TTL, /clear.
-// Thresholds:
-//   CHECKPOINT_AT 150k = cc-spend src/advisor.ts CONTEXT_AIM; never later than window − 33k (src/next-action.ts).
-//   NEW_TASK_MAX  100k = leaves ≥ 50k for a task before the checkpoint. # ponytail: heuristic task size, upgrade:
-//                 measure real task growth from spec logs.
+// Thresholds (the window comes from the model, docs: Claude Code model catalog; CLAUDE_CODE_AUTO_COMPACT_WINDOW wins):
+//   CHECKPOINT_AT = auto-compact trigger (window − 33k, src/next-action.ts) − CHECKPOINT_ROOM: only the real
+//                 compaction point stops a task; a long task on a 1M window goes on (967k trigger).
+//   NEW_TASK_MAX  200k = cost break-even of a fresh session at a task boundary: ~28 turns per task × (C − F) ×
+//                 cache read $0.2/MTok vs the cold start (F ≈ 20-40k written at $8/MTok + the code read again)
+//                 ≈ $0.6-0.9. # ponytail: averages of the AAA pelican spec run, upgrade: per-spec turn counts.
 // Source: `cc-spend live --json --session <id>` (the advisor the statusline uses: context, cache warm/TTL, tips);
 // falls back to reading the transcript when cc-spend is missing or fails.
 // Override: SPEC_CHECKPOINT_TOKENS, SPEC_NEW_TASK_TOKENS, SPEC_LIMIT_PCT, SPEC_BUDGET_PCT.
@@ -46,8 +48,10 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import assert from "node:assert/strict";
 
-const CHECKPOINT_AT = Number(process.env.SPEC_CHECKPOINT_TOKENS ?? 150_000);
-const NEW_TASK_MAX = Number(process.env.SPEC_NEW_TASK_TOKENS ?? 100_000);
+const CHECKPOINT_AT = Number(process.env.SPEC_CHECKPOINT_TOKENS ?? 0); // 0 = from the window
+const NEW_TASK_MAX = Number(process.env.SPEC_NEW_TASK_TOKENS ?? 200_000);
+const CHECKPOINT_ROOM = 30_000; // turns to write and verify a checkpoint before the auto-compact trigger
+const RUNOUT_FLOOR_PCT = 75; // a run-out projection counts only from here: early burn rates swing (one busy hour)
 const LIMIT_PCT = Number(process.env.SPEC_LIMIT_PCT ?? 90);
 const BUDGET_PCT = Number(process.env.SPEC_BUDGET_PCT ?? 95);
 const RUNOUT_MIN = 20; // a checkpoint takes a few turns: start it before the window runs out
@@ -131,6 +135,7 @@ export function contextOf(jsonlText) {
         (u.cache_read_input_tokens ?? 0) +
         (u.cache_creation_input_tokens ?? 0),
       at: Date.parse(row.timestamp ?? "") || null,
+      model: row.message?.model ?? null,
     };
     const c = u.cache_creation ?? {};
     ttlMin = c.ephemeral_1h_input_tokens > 0 ? 60 : c.ephemeral_5m_input_tokens > 0 ? 5 : null;
@@ -138,12 +143,32 @@ export function contextOf(jsonlText) {
   return found && { ...found, ttlMin: ttlMin ?? 5 }; // unknown TTL: 5m, the stricter one
 }
 
-// ponytail: window guessed like cc-spend live-render (> 200k means 1M)
-export function verdict(tokens) {
-  const window = tokens > 200_000 ? 1_000_000 : 200_000;
-  const at = Math.min(CHECKPOINT_AT, window - 33_000);
-  const status = tokens >= at ? "checkpoint" : tokens > NEW_TASK_MAX ? "new-session" : "ok";
-  return { tokens, window, at, status, code: { ok: 0, "new-session": 3, checkpoint: 2 }[status] };
+// The model's window: [1m] suffix or a 1M-native model (Claude Code 2.1.331 catalog), else 200k; the
+// auto-compact window setting caps it. Unknown model: > 200k seen means 1M (like cc-spend live-render).
+export function windowOf(model, tokens = 0, env = process.env) {
+  const native =
+    /\[1m\]/i.test(model ?? "") ||
+    /opus-(4-[7-9]|5)|fable|mythos|sonnet-5|haiku-5/.test(model ?? "") ||
+    tokens > 200_000
+      ? 1_000_000
+      : 200_000;
+  const cap = Number(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
+  return cap > 0 ? Math.min(native, cap) : native;
+}
+
+export function verdict(tokens, model = null) {
+  const window = windowOf(model, tokens);
+  const at = CHECKPOINT_AT > 0 ? CHECKPOINT_AT : window - 33_000 - CHECKPOINT_ROOM;
+  const newTask = Math.min(NEW_TASK_MAX, at - 50_000);
+  const status = tokens >= at ? "checkpoint" : tokens > newTask ? "new-session" : "ok";
+  return {
+    tokens,
+    window,
+    at,
+    newTask,
+    status,
+    code: { ok: 0, "new-session": 3, checkpoint: 2 }[status],
+  };
 }
 
 const hhmm = (ms) => new Date(ms).toTimeString().slice(0, 5);
@@ -163,7 +188,7 @@ export function limitHits(limits, budget, nowMs) {
     const out = Date.parse(w.exhaustsAt ?? "") || null;
     const soon =
       out !== null && out - nowMs <= RUNOUT_MIN * 60_000 && (resets === null || out < resets);
-    if (w.usedPct >= LIMIT_PCT || soon) {
+    if (w.usedPct >= LIMIT_PCT || (soon && w.usedPct >= RUNOUT_FLOOR_PCT)) {
       hits.push({
         key: `${name}@${w.resetsAt ?? "?"}`,
         text: `${name} limit ${Math.round(w.usedPct)}%${out ? `, runs out ${hhmm(out)}` : ""}${resets ? `, resets ${hhmm(resets)}` : ""}`,
@@ -192,6 +217,7 @@ export function fromAdvisor(jsonText) {
   if (!s || typeof s.context !== "number") return null;
   return {
     tokens: s.context,
+    model: s.model ?? null,
     at: s.cache?.warmUntil
       ? Date.parse(s.cache.warmUntil) - (s.cache.ttlSeconds ?? 300) * 1000
       : null,
@@ -308,11 +334,19 @@ if (process.argv.includes("--self-test")) {
   );
   assert.ok(
     limitHits(
-      { fiveHour: win(60, undefined, { exhaustsAt: "2026-11-25T10:15:00.000Z" }) },
+      { fiveHour: win(80, undefined, { exhaustsAt: "2026-11-25T10:15:00.000Z" }) },
       null,
       now,
     ).length === 1,
     "runs out in 15 min",
+  );
+  assert.ok(
+    limitHits(
+      { fiveHour: win(61, undefined, { exhaustsAt: "2026-11-25T10:15:00.000Z" }) },
+      null,
+      now,
+    ).length === 0,
+    "run-out projection under 75 %: a burst, not a limit",
   );
   assert.ok(
     limitHits(
@@ -339,11 +373,27 @@ if (process.argv.includes("--self-test")) {
     JSON.stringify({ limits: { fiveHour: win(91) }, budget: null, sessions: [{ context: 1 }] }),
   );
   assert.ok(advL.limits.fiveHour.usedPct === 91 && advL.budget === null, "advisor limits");
-  assert.ok(verdict(40_000).status === "ok", "ok");
-  assert.ok(verdict(99_000).status === "ok", "next task still fits");
-  assert.ok(verdict(120_000).status === "new-session", "new-session");
-  assert.ok(verdict(150_000).status === "checkpoint", "checkpoint");
-  assert.ok(verdict(300_000).window === 1_000_000, "1M window");
+  const op = "claude-opus-5-5";
+  assert.ok(verdict(40_000, op).status === "ok", "ok");
+  assert.ok(verdict(190_000, op).status === "ok", "next task still fits");
+  assert.ok(verdict(250_000, op).status === "new-session", "new-session");
+  assert.ok(verdict(500_000, op).status === "new-session", "1M: a task goes on far past 200k");
+  assert.ok(verdict(940_000, op).status === "checkpoint", "1M: checkpoint before the 967k trigger");
+  assert.ok(verdict(300_000).window === 1_000_000, "unknown model past 200k: 1M");
+  const old = "claude-sonnet-4-5";
+  assert.ok(verdict(90_000, old).status === "new-session", "200k: new task ≤ 87k");
+  assert.ok(verdict(140_000, old).status === "checkpoint", "200k: checkpoint at 137k");
+  assert.ok(windowOf("claude-sonnet-4-5[1m]") === 1_000_000, "[1m] suffix");
+  assert.ok(
+    windowOf(op, 0, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000" }) === 200_000,
+    "setting caps",
+  );
+  assert.ok(
+    contextOf(
+      JSON.stringify({ type: "assistant", message: { model: op, usage: { input_tokens: 1 } } }),
+    ).model === op,
+    "model from row",
+  );
   assert.ok(advisorCommand("__X__")[0] === "cc-spend", "unstamped: cc-spend on PATH");
   assert.ok(
     advisorCommand("/p/bin/cc-spend.js")[0] === process.execPath,
@@ -429,7 +479,7 @@ try {
 const hits = limitHits(ctx.limits, ctx.budget, Date.now()).filter((h) => !seen.includes(h.key));
 if (process.argv.includes("--mark") && hits.length > 0)
   writeFileSync(lf, JSON.stringify([...seen, ...hits.map((h) => h.key)].slice(-20)));
-const v = verdict(ctx.tokens);
+const v = verdict(ctx.tokens, ctx.model);
 let { status, code } = v;
 if (s.compacted)
   [status, code] = ["compacted: re-read the newest checkpoint section, then go on", 4];
@@ -442,7 +492,7 @@ const untilMs = ctx.at ? ctx.at + ctx.ttlMin * 60_000 : null;
 const warm = ctx.warm ?? (untilMs !== null && Date.now() < untilMs);
 const until = untilMs ? new Date(untilMs).toTimeString().slice(0, 5) : "?";
 console.log(
-  `context ${k(v.tokens)} / ${k(v.window)} · checkpoint at ${k(v.at)} · new task ≤ ${k(NEW_TASK_MAX)} · cache ${ctx.ttlMin === 60 ? "1h" : "5m"} ${warm ? `warm until ${until}` : "cold: /clear + resume is cheaper"} · ${status} (${ctx.source})`,
+  `context ${k(v.tokens)} / ${k(v.window)} · checkpoint at ${k(v.at)} · new task ≤ ${k(v.newTask)} · cache ${ctx.ttlMin === 60 ? "1h" : "5m"} ${warm ? `warm until ${until}` : "cold: /clear + resume is cheaper"} · ${status} (${ctx.source})`,
 );
 for (const tip of ctx.tips ?? []) console.log(`advisor: ${tip}`);
 process.exit(code);

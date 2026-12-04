@@ -62,6 +62,11 @@ const DOC_MAP = {
     "assets/bench/cases.json",
   ],
   "benchmarks/pelican/README.md": ["benchmarks/pelican/run.sh", "benchmarks/pelican/record.mjs"],
+  "benchmarks/store/README.md": [
+    "benchmarks/store/run.sh",
+    "benchmarks/store/prompt.txt",
+    "benchmarks/store/claude-effort.sh",
+  ],
   "benchmarks/pelican-aaa/README.md": [
     "benchmarks/pelican-aaa/run.sh",
     "benchmarks/pelican-aaa/prompt.txt",

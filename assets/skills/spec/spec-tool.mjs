@@ -144,16 +144,16 @@ tasks.md open tasks (status lives only here + tasks-done.md) · context.md knowl
 
 ## Protocol (every turn)
 No subagents. One task at a time. Files are telegraphic: fragments, symbols, one fact per line; paths, commands, ids, numbers, quoted words byte-exact.
-1. \`ST begin\`: sets the next task DOING, prints its file + newest checkpoint. Do not read tasks.md or the task file again. Exit 3 → final message = its output.
+1. \`ST begin\`: sets the next task DOING, prints its file, newest checkpoint and the context.md entries it cites. Never open tasks.md, the task file, context.md or this file again (\`ST show <ids>\` for one more entry). Exit 3 → final message = its output.
 2. Checkpoint printed → check its Steps done against real state; \`ST show <ids>\` from its Knowledge line, open notes/ only when the next step needs it. Never re-read what Knowledge already says.
-3. Model check: task Model ≠ session model (opus = medium effort) and $SPEC_AUTO unset → \`ST finish T<nn> TODO "" --state "Waiting on user: run T<nn> on <model>"\`, stop.
-4. Do the task. Missing fact → \`ST show <ids>\` (context.md whole only when no id known). Prefix the Bash command of each step and of each big read/build/test with \`CC; \` (no separate call; the command keeps its exit code). CC status \`checkpoint\` or \`limit:\` → 5a; \`new-session\` fine inside a task; \`compacted\` → re-read Current state + newest checkpoint, go on. Long output → scratch file, read only the needed part. Small Edits. Verify done evidence yourself; none → stay DOING or \`BLOCKED <why>\`.
+3. Model check: task model (first word of Model) ≠ session model and $SPEC_AUTO unset → \`ST finish T<nn> TODO "" --state "Waiting on user: run T<nn> on <model>"\`, stop. Effort differs → go on.
+4. Do the task. Missing fact → \`ST show <ids>\` (context.md whole only when no id known). Prefix the Bash command of each step and of each big read/build/test with \`CC; \` (no separate call; the command keeps its exit code). CC status \`checkpoint\` or \`limit:\` → 5a; \`new-session\` fine inside a task; \`compacted\` → re-read Current state + newest checkpoint, go on. Read a file once, then only the lines you change. Long output → scratch file, read only the needed part. Small Edits. Verify done evidence yourself with text: exit codes, test counts, error lines, numbers; a check prints one line when it passes. Never view an image (screenshot) unless a text check failed and the image is the only way to see why; then one. None → stay DOING or \`BLOCKED <why>\`.
 5. Learned something a later task needs → \`ST add Facts|Decisions|Tried|Avoid|"Risks and follow-ups" "text"\` before finish.
 5a. Checkpoint (CC status checkpoint/limit): finish/undo the step; commit each repo \`wip(T<nn>): <step>\` (never push). Research only: save findings as ids / notes/T<nn>-<topic>.md first. \`ST checkpoint T<nn> - <<'EOF'\` with lines Steps done:, In progress:, Steps left:, Next command:, Files:, WIP SHAs:, Knowledge: (ids, notes/ files; none allowed). \`ST finish T<nn> DOING "checkpoint <k>: <done>" --state "Paused at T<nn> step <s>, checkpoint checkpoints/T<nn>.md § <k>"\`. \`ST verify T<nn>\` until \`Resume verified\`. \`CC --mark\`. Final: \`Checkpoint <k> verified. /clear, then:\` + resume line.
 6. Done: \`ST finish T<nn> DONE "<evidence: SHA, gate result>" --state "<next, waits, branches/SHAs>"\` (status, Current state, log, commit, resume line).
 7. New work → \`ST task T<nn> "title" --model opus --needs T<a>\` + write its tasks/ file. A task file not TODO is frozen: fix forward (new task, old row \`SUPERSEDED by T<nn>\`).
 8. Open choice → settle it from sources, rules, sensible default: \`ST add Decisions\`. Only when it changes the result/data/gate and nothing settles it: decisions/P<nn>-<slug>.md (Status, Found, Affects, Question, Evidence, Options, Recommendation, Decision) + \`ST add "Open questions" "P<nn> …"\`; a pending task needs it → opus task «Decide P<nn>» status \`GATE decision P<nn>\` in that task's Needs.
-9. Next task same Model, not GATE, CC status ok → step 1. Else stop.
+9. Next task: same model, not GATE, CC status ok → \`ST begin\` and go on in this session (the cache is warm, the code is known). Else stop.
 Gates (merge, publish, deploy, force push, messages to people, production data): only when context.md Rules quotes the user's authorization; else \`GATE <what>\`. MRs: one per repo unless a D id says why; table below; merge in its order.
 Final message: one line per task \`T<nn> <status> <proof>\`, one per wait on the user, MR URL when changed, then the resume line last (finish/resume output, verbatim). No recap.
 
@@ -494,12 +494,12 @@ export function resume(spec) {
     return `Follow ${main}: no task can run (waits on the user: ${waits})`;
   }
   if (!pick) return `Spec done: no open task. Spec: ${main}`;
-  const [tid, , model, , st, , file] = pick;
+  const [tid, , model, , st] = pick;
   const cp = path.join(dir, "checkpoints", `${tid}.md`);
   const k = existsSync(cp) && st.startsWith("DOING") ? countCheckpoints(read(cp)) : 0;
   const gate = st.startsWith("GATE") ? ` (waits on the user: ${st})` : "";
   const at = k ? `, checkpoint ${k}` : "";
-  return `Follow ${main}: ${tid} ${model}${at}${gate} (${path.join(dir, file)})`;
+  return `Follow ${main}: ${tid} ${model}${at}${gate}`;
 }
 
 /** Start of a turn: the task to run goes DOING; its file and newest checkpoint section, in one call. */
@@ -515,9 +515,16 @@ export function begin(spec) {
   const body = existsSync(path.join(dir, file))
     ? read(path.join(dir, file)).trim()
     : `(no ${file})`;
+  // The context.md entries the task and its checkpoint cite, and Read first: no session opens context.md whole.
+  const ctxFile = path.join(dir, "context.md");
+  const ctx = existsSync(ctxFile) ? read(ctxFile) : "";
+  const first = /^## Read first\n([\s\S]*?)(?=^## )/m.exec(ctx)?.[1].trim() ?? "";
+  const ids = [...new Set(`${body}\n${newest}`.match(ID_RE) ?? [])];
+  const cited = ctx && ids.length ? show(dir, ids).text : "";
+  const known = [first && `Read first:\n${first}`, cited && `Cited:\n${cited}`].filter(Boolean);
   return {
     code: 0,
-    text: `${tid} ${model} · ${title} · ${path.join(dir, file)}\n\n${body}\n${newest}`,
+    text: `${tid} ${model} · ${title} · ${path.join(dir, file)}\n\n${body}\n${newest}${known.length ? `\n## context.md (cited)\n${known.join("\n")}\n` : ""}`,
   };
 }
 
@@ -561,10 +568,13 @@ export function runSpec(
     if (line.startsWith("Spec done")) return (say(line), 0);
     if (line.includes("waits on the user") || line.includes("no task can run"))
       return (say(line), 3);
-    const model = /: T\d+ (\w+)/.exec(line)?.[1] ?? "opus";
-    say(`spec run ${turn}/${max} · ${model} · ${line}`);
+    // Model cell «opus» or «opus low»: the effort goes to --effort (a person would pick it with /effort)
+    const [, model = "opus", effort] =
+      /: T\d+ (\w+)(?: (low|medium|high|xhigh|max)\b)?/.exec(line) ?? [];
+    say(`spec run ${turn}/${max} · ${model}${effort ? ` ${effort}` : ""} · ${line}`);
     const before = head();
-    const code = spawn(claude, ["-p", line, "--model", model, ...args], {
+    const flags = ["--model", model, ...(effort ? ["--effort", effort] : [])];
+    const code = spawn(claude, ["-p", line, ...flags, ...args], {
       ...process.env,
       SPEC_AUTO: "1",
     });
@@ -756,15 +766,11 @@ function selfTest() {
     assert.ok(verify(s, "T02").some((x) => x.includes("uncommitted")));
 
     const line = resume(s);
-    assert.ok(
-      line.startsWith(`Follow ${path.join(path.resolve(s), "main.md")}: T02 opus, checkpoint 3 (`),
-      line,
-    );
-    assert.ok(line.endsWith(`${path.join("tasks", "T02-b.md")})`), line);
+    assert.equal(line, `Follow ${path.join(path.resolve(s), "main.md")}: T02 opus, checkpoint 3`);
     status(s, "T02", "DONE", "x");
-    assert.ok(resume(s).includes(": T03 opus ("), resume(s));
+    assert.ok(resume(s).endsWith(": T03 opus"), resume(s));
     status(s, "T03", "GATE merge", "");
-    assert.ok(resume(s).includes(" (waits on the user: GATE merge) ("), resume(s));
+    assert.ok(resume(s).endsWith(" (waits on the user: GATE merge)"), resume(s));
     status(s, "T03", "DONE", "x");
     assert.ok(resume(s).startsWith("Spec done"), resume(s));
 
@@ -938,7 +944,9 @@ function selfTest() {
     });
     task(f, "T01", "Build it", "opus", "-");
     task(f, "T02", "Ship it", "sonnet", "T01");
-    writeFileSync(path.join(f, "tasks", "T01-build-it.md"), "# T01 Build it\nSteps\n");
+    writeFileSync(path.join(f, "tasks", "T01-build-it.md"), "# T01 Build it\nSteps (D1)\n");
+    add(f, "Decisions", "use x", "D1");
+    add(f, "Decisions", "not cited", "D2");
     commit(f, "spec: initial plan");
     const started = begin(f);
     assert.equal(started.code, 0);
@@ -947,11 +955,13 @@ function selfTest() {
       started.text,
     );
     assert.ok(started.text.includes("# T01 Build it\nSteps"), started.text);
+    assert.ok(started.text.includes("Cited:\n- D1 "), "begin prints the cited context.md entries");
+    assert.ok(!started.text.includes("D2"), "only the cited ones");
     assert.ok(read(path.join(f, "tasks.md")).includes("| T01 | Build it | opus | - | DOING |"));
     checkpoint(f, "T01", "Steps done: 1\nKnowledge: none");
     assert.ok(begin(f).text.includes("## Checkpoint 1"), "begin shows the newest checkpoint");
     const done = finish(f, "T01", "DONE", "abc1234 gate ok", { stateText: "Next T02" });
-    assert.ok(done.endsWith(`: T02 sonnet (${path.join(f, "tasks", "T02-ship-it.md")})`), done);
+    assert.ok(done.endsWith(": T02 sonnet"), done);
     assert.ok(read(path.join(f, "main.md")).includes(`Updated ${today()}. Next T02`));
     assert.ok(read(path.join(f, "log.md")).includes("T01 DONE · abc1234 gate ok"));
     assert.equal(git(f, "status", "--porcelain").out, "", "finish commits");
@@ -977,12 +987,21 @@ function selfTest() {
     assert.equal(runSpec(f, { spawn: fakeTurn, say }), 0);
     assert.equal(turns.length, 1);
     assert.ok(
-      turns[0][0].startsWith(`Follow ${path.join(f, "main.md")}: T02 sonnet (`) &&
+      turns[0][0] === `Follow ${path.join(f, "main.md")}: T02 sonnet` &&
         turns[0][1] === "sonnet" &&
         turns[0][2] === "1",
       turns[0].join(" | "),
     );
     assert.ok(said.at(-1).startsWith("Spec done"));
+    task(f, "T04", "Low", "opus low", "-");
+    commit(f, "T04");
+    const low = [];
+    runSpec(f, { spawn: (_c, a) => (low.push(a), finish(f, "T04", "DONE", "x"), 0), say });
+    assert.deepEqual(
+      low[0].slice(2, 6),
+      ["--model", "opus", "--effort", "low"],
+      "effort from Model",
+    );
     task(f, "T03", "Idle", "opus", "-");
     commit(f, "T03");
     assert.equal(runSpec(f, { spawn: () => 0, say }), 1);

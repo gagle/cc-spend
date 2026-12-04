@@ -1,8 +1,8 @@
 # /spec skill
 
 cc-spend ships a Claude Code skill, `/spec`, next to the CLI: the CLI shows where the money goes, the skill cuts the
-turns that spend it. `/spec <change request>` plans a change as small frozen tasks in a spec folder and stops; any
-later session continues from the folder's main.md after `/clear`. The skill's own rules live in
+turns that spend it. `/spec <change request>` plans a change as frozen tasks in a spec folder, then runs them in the same session
+(`--plan-only` stops after the plan); any later session continues from the folder's main.md after `/clear`. The skill's own rules live in
 `assets/skills/spec/SKILL.md`; this doc covers how cc-spend ships and installs it.
 
 ## Files
@@ -46,8 +46,14 @@ Every token the skill puts in a context is re-sent on each later turn, so the te
 - `SKILL.md` holds only what planning needs (about 6 KB). The main.md protocol is not in it: `new` writes main.md
   from `mainMd` in `spec-tool.mjs` (about 4 KB, with `ST` / `CC` set to the absolute commands of this folder), so the
   planning session never reads or copies it.
-- A task session makes two bookkeeping calls: `begin` (picks the task, sets it `DOING`, prints its file and newest
-  checkpoint section) and `finish` (status, Current state, log line, repeats when on, commit, resume line).
+- A task makes two bookkeeping calls: `begin` (picks the task, sets it `DOING`, prints its file, the newest
+  checkpoint section, context.md's Read first and the entries the two cite, so no session opens context.md whole)
+  and `finish` (status, Current state, log line, repeats when on, commit, resume line). The resume line names no
+  file, only `main.md`, the task id and its Model cell.
+- Sessions run tasks back to back: a task is a unit of work and proof, not of context. A fresh session costs its
+  start written to the cache plus the code read again, so one starts only past `NEW_TASK_MAX` (200k) at a task
+  boundary or on a model change; an effort change (`opus low`) does not stop a session.
+- Checks are text (exit codes, counts, one-line pass): a screenshot only when a text check failed.
 - `context-check.mjs` runs as a prefix of a step's own Bash command (`CC; <cmd>`), not as its own call; the command
   keeps its exit code and the check's status word (`ok`, `new-session`, `checkpoint`, `limit:`, `compacted`) is in
   the output.
@@ -57,7 +63,8 @@ Measured against the earlier skill: `benchmarks/pelican-aaa/README.md`.
 ## Unattended run
 
 `spec-tool.mjs run [--max N] [--claude PATH] [-- <claude args>]` does what a person does after each turn: a fresh
-`claude -p "<resume line>" --model <task model>` per turn (`SPEC_AUTO=1`: the protocol's model check is skipped, the
+`claude -p "<resume line>" --model <task model>` per turn (`--effort <e>` when the Model cell is `opus low`
+and the like) (`SPEC_AUTO=1`: the protocol's model check is skipped, the
 runner already chose the model). It stops with exit 0 when `resume` says `Spec done`, exit 3 when the next task waits
 on the user (GATE, BLOCKED), exit 1 when claude fails or a turn adds no commit to the spec folder (nothing moved), or
 after `--max` turns (30). Headless sessions cannot answer permission prompts: pass the mode after `--`.
@@ -75,8 +82,11 @@ on every OS). The model never builds the path by hand. Why this location: `adrs/
 `context-check.mjs` keeps per-session state in `.state/<session>.json` inside its own folder (last tokens,
 the checkpoint mark, the newest `compact_boundary` id); files idle for 7 days are removed. It reads only the
 last 4 MB of the transcript. A compaction is a new `compact_boundary` system row since the last run; without
-one (no transcript), a 30k token drop counts instead. It also exits 2 when `live --json` shows a 5h / 7d window at
-90 % or running out within 20 min (not `stale`, not already reset), or `budget.monthSpent` at 95 % of `monthCap`.
+one (no transcript), a 30k token drop counts instead. The window is the model's (`windowOf`: a `[1m]`
+suffix or a 1M-native model, capped by `CLAUDE_CODE_AUTO_COMPACT_WINDOW`); `checkpoint` comes 30k before the
+auto-compact trigger (window − 33k), so about 937k on a 1M window, 137k on 200k; `new-session` past 200k (or 50k
+before the checkpoint on a small window). It also exits 2 when `live --json` shows a 5h / 7d window at
+90 %, or at 75 % and running out within 20 min (not `stale`, not already reset), or `budget.monthSpent` at 95 % of `monthCap`.
 Each such hit (window + its reset time, or the local month) fires once across sessions: `--mark` adds it to
 `.state/limits.json`.
 
