@@ -118,7 +118,8 @@ describe("coach rules", () => {
       id: "R1",
       title: "Subagents on a premium model",
       why: "Subagents mostly search and read; a premium model bills the same tokens at 2-5x Sonnet.",
-      action: "subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet",
+      action:
+        "subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1",
       usd: 3,
       window: "week",
       evidence: "1 subagent turns on claude-opus-5-5",
@@ -126,7 +127,7 @@ describe("coach rules", () => {
         kind: "env",
         key: "CLAUDE_CODE_SUBAGENT_MODEL",
         value: "sonnet",
-        text: "Run subagents on Sonnet (or set model: in the agent file)",
+        text: "Run subagents on Sonnet, with CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (or set model: in the agent file)",
       },
       snoozedUntil: null,
     });

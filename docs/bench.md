@@ -1,0 +1,233 @@
+# `bench`: did a change consume less?
+
+`bench run` runs a prompt, or ordered prompt steps, headless (`claude -p`) under a label and keeps
+every metric of every run.
+`bench compare` puts two labels side by side and says whether the change consumes less. The change is
+anything a run reads: a skill, CLAUDE.md, rules, settings, hooks, MCP servers, env vars, claude args.
+Code: `src/bench.ts` (pure: args, metrics, comparison, render), `src/bench-run.ts` (git, spawn, files).
+
+```
+bench run <name> --label <l> (--prompt <text> | --prompt-file <path>)…  [--until "<cmd>" [--max-steps <n>] [--next-prompt "<cmd>"]]
+  │
+  ├─ snapshot: one commit of the whole working copy (tracked edits + untracked, ignored left out),
+  │            built in a throwaway index; the user's index, branch and files are not touched
+  ├─ fingerprint: claude --version, prompt hash, git tree, claude args, env, user config hashes
+  │              (in folders, dot entries and manifest.json are not hashed: tools rewrite them each run)
+  ├─ per run (warm-ups first): reset the bench worktree to the snapshot, empty the scratch folder
+  │     ├─ per step: claude -p --output-format json --session-id <uuid> --max-budget-usd <budget> [args]
+  │     │     prompt on stdin; result JSON from stdout; transcript by session id
+  │     ├─ --until "<cmd>" ≠ 0 → the last step again (up to --max-steps); with --next-prompt its
+  │     │     prompt is that command's stdout (e.g. a resume line), empty stdout → the last prompt
+  │     └─ steps summed into the run (sumSteps)
+  ├─ --check "<cmd>" in the same folder after the last step
+  └─ ~/.config/cc-spend/bench/<name>/<label>.json   (a later run of the label replaces it)
+
+bench run <name> --label <new> --baseline <old> [flags]
+  └─ <old>'s recipe (prompts, until, model, runs, check, env, claude args) + flags typed now
+     → bench run as above → compare <old> <new> on stdout · exit 1: consumes more / not comparable / no run counted
+
+bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
+  └─ what ran (claude version, models billed) · medians of the runs that count (incl. $ and wall time)
+     · Δ · tools · $ by skill · what changed · verdict
+```
+
+## Runs
+
+- **Worktree** (default): `~/.config/cc-spend/bench/<name>/work`, one path for every run and label, so
+  the folder named in the system prompt never changes. Before each run: `checkout --force` to the
+  snapshot and `clean -fdx`, so a run that edits files never changes the next one's start. Not in a git
+  repository → error. Ignored files (`node_modules`, `.env`, a gitignored `settings.local.json`) are not
+  in the worktree, and project memory (`~/.claude/projects/<folder>/memory`) follows the folder: a
+  `--check` that needs dependencies must install them.
+- **`--in-place`**: runs in the current folder with nothing reset. For prompts that do not edit files.
+- **Steps**: repeat `--prompt` / `--prompt-file` for ordered steps. Each step is a new headless session
+  in the same folder; nothing is reset between steps, so step 2 sees what step 1 wrote. `--until "<cmd>"`
+  runs in the run's folder after the given steps and repeats the last step while it exits ≠ 0, up to
+  `--max-steps` steps in all (1 to 50, default 10, only with `--until`). More given steps than
+  `--max-steps`: all run, `--until` is checked once. A step that does not succeed ends the run; a run
+  whose `--until` never passed does not count (`until not met after <n> steps`). `--next-prompt "<cmd>"`
+  (only with `--until`): each step after the given ones gets the command's trimmed stdout as its prompt,
+  so each fresh session gets the resume line the last one printed, as a person would paste it; it
+  is part of the prompt hash and the recipe.
+- **Scratch** (`CC_SPEND_BENCH_SCRATCH`): `~/.config/cc-spend/bench/<name>/scratch`, emptied before each
+  run, outside the worktree, for files a run makes but must not leave in the repo (e.g. a nested git
+  repository that `clean -fdx` skips). `--env` wins over it.
+- **Label sums** (`sumSteps`): a multi-step run's `result` and `metrics` are the sums of its steps
+  ($, tokens, turns, tool calls, durations); `first context`, TTFT and the session id are step 1's,
+  `peak context` is the largest step's, and the result subtype / error is the first step that did not
+  succeed. The label JSON keeps every step under `steps`. One step without `--until` hashes the prompt as
+  before, so earlier labels still compare.
+- **Warm-up** (`--warmup`, default 1): runs whose numbers are kept but never compared. Measured: two
+  identical runs, the second read 8.3k tokens from the first's prompt cache and cost 37% less. Even after
+  a warm-up the cache state varies, so `context sent tok` (input + cache read + cache write) is the
+  cache-independent row.
+- **Env**: the child gets this process's env plus `--env`, minus the parent session's own variables
+  (`CLAUDE_PID`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_*`, …: `SESSION_VARS` in `src/bench.ts`); they
+  are not in the fingerprint either, so a bench started from another session matches. A shell
+  alias around `claude` (a proxy wrapper, extra env) is not seen: pass `--claude <path>` and `--env`.
+- **`--budget`** (default $2) goes to `--max-budget-usd` per step; the first line prints the most the
+  whole bench can cost (runs × most steps × budget).
+- A run **counts** (`runProblem`) when the result is `success`, nothing was denied, the transcript was
+  found, `--until` passed and `--check` exited 0. Headless runs cannot answer a permission prompt: pass a permission mode
+  after `--`.
+
+## Baseline (`--baseline`)
+
+For improving a harness (skills, CLAUDE.md, hooks, MCP servers, env): measure a real task once, then
+re-measure after each change with one short command.
+
+```sh
+cc-spend bench run my-task --label base --prompt "<a real task>" --runs 5 --check "pnpm test" \
+  -- --permission-mode bypassPermissions          # once
+# change a skill, CLAUDE.md, a hook, an env var…
+cc-spend bench run my-task --label try1 --baseline base   # same prompt and flags, then the verdict
+```
+
+- Every label saves its **recipe** (`BenchRecipe`, `recipeOf`): the prompt texts (files already read),
+  `--until`, `--max-steps`, `--next-prompt`, `--runs`, `--warmup`, `--model`, `--budget`, `--check`, `--env`, `--in-place`,
+  the claude args. `--claude` is not kept (a path on one machine).
+- `withBaseline`: a flag typed on the `--baseline` command line wins; `--env` adds to the baseline's env;
+  claude args after `--` replace the baseline's. A `--prompt` typed here replaces the steps, so the
+  verdict says `not comparable`.
+- `runAgainstBaseline` prints the comparison on stdout (progress on stderr). Exit 0 on `consumes less`
+  and `no clear change`, 1 on `consumes more`, `not comparable`, or no run counted: a CI step or a script
+  can stop a change that costs more.
+- A label saved before recipes existed cannot be a baseline: run it again with its prompt.
+
+## Suite (`bench suite`, `bench curve`)
+
+Graded tasks that anyone can run in minutes, on the same start: for a baseline of a harness and to compare
+harness changes by task size. Files: `assets/bench/` (fixture repo, `cases.json`, hidden checks),
+code `src/bench-run.ts` (`runSuite`, `suiteRunArgs`, `curveBench`), `src/bench-curve.ts` (pure report).
+
+```
+bench suite <name> [--label base] [--case c1]… [--runs 2]
+  ├─ fixture: copy assets/bench/fixture → ~/.config/cc-spend/bench/<name>/fixture, git init + 1 commit
+  │           (same files and commit every time: every person and every suite starts alike)
+  ├─ per case: bench <name>.<case>, label <label>.direct: the case prompt, one session, on --model (sonnet)
+  ├─ check: node --test (the fixture's tests, also the ones the model wrote)
+  │         && node assets/bench/checks/<case>.mjs (hidden acceptance test of the asked behaviour)
+  ├─ rounds interleaved: every case once, then again (cache and time of day hit all alike)
+  ├─ round 1 with no counted run in a case → stop (the rest would be paid for nothing)
+  ├─ a label with the same fingerprint and recipe is topped up: --runs 3 later runs one round more,
+  │  and a re-run after dropped runs (api_error) runs only those; a label saved with another setup
+  │  → error naming what changed, nothing runs, the saved runs stay
+  └─ bench curve <name>: the report below
+```
+
+| Case | Complexity | Asked                                                   | Hidden check tests                               |
+| ---- | ---------- | ------------------------------------------------------- | ------------------------------------------------ |
+| c1   | 1          | `count` command                                         | open and all counts                              |
+| c2   | 2          | `--priority` with validation, `!` in list               | stored values, error text, line format           |
+| c3   | 3          | `--due` with date validation, sort, `--overdue`, README | Feb 30 rejected, order, overdue, README mentions |
+| c4   | 4          | c3 + repeatable `--tag`, `list --tag`                   | dedupe and lowercase, filter, combined format    |
+| c5   | 5          | priority + due + tags + `find` + `export --csv`, README | all of the above, CSV quoting                    |
+
+`bench curve <name> [--baseline <label>] [--json | --mermaid]` reads every label of `<name>.<case>`:
+median $ (min-max, counted runs, `-n` dropped) per case and label; every other label `÷ <baseline>.<same arm>` (same prompt, a harness change); a
+`claude <version> · models:` line (models each label billed); turns, peak context and wall time; an ASCII chart (`d` the first `.direct` label, digits for other labels, `*` a shared spot).
+"proven" = every run of one label is on one side of every run of the other. `--mermaid` prints an
+`xychart-beta` block for a README.
+
+What to compare (one bench name per question; each command is one label):
+
+| Question                              | Commands                                                                                                                      |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Did my CLAUDE.md / skill / hook help? | `bench suite h` (base), change it, `bench suite h --label try`                                                                |
+| Sonnet or Opus for this kind of work? | `bench suite m --label sonnet`, `bench suite m --label opus --model opus --baseline sonnet`                                   |
+| Subagents on Sonnet?                  | `bench suite a`, `bench suite a --label sub --env CLAUDE_CODE_SUBAGENT_MODEL=sonnet --env CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` |
+| User hooks off?                       | `bench suite k`, `bench suite k --label nohooks -- --permission-mode bypassPermissions --settings '{"disableAllHooks":true}'` |
+| Only the small or the medium cases?   | add `--case c1 --case c2` (or `--case c4 --case c5`)                                                                          |
+
+Claude args after `--` replace the default `--permission-mode bypassPermissions` (headless runs cannot
+answer a prompt; the tasks are ours, in a throwaway fixture). The fixture has no CLAUDE.md: what the runs
+see beyond it is your harness (`~/.claude`: CLAUDE.md, skills, hooks, MCP servers, settings).
+
+## The README benchmark: plan and checks
+
+**Plan.** Each test takes one cost tip from the Claude Code docs (`docs/claude-code-upstream/costs.md`,
+`docs/claude-code-upstream/best-practices.md`) and runs one task in two arms: A without the tip, B with
+it. Nothing else changes. Each arm is one label of one bench, run 3 to 5 times after one warm-up. Before
+the paid runs, one probe run checks that the tip is really in effect (a run where it is not proves
+nothing). The labels of one bench run with no commit between them, so the repo snapshot is the same.
+
+**Setup for all tests.** Claude Code 2.1.331, 2026-11-26 to 2026-12-02, personal Pro account. Clean env:
+no proxy (`ANTHROPIC_BASE_URL` unset), no user shell alias, no experimental flags. Headless runs need
+`-- --permission-mode bypassPermissions`. $ is the API-equivalent price of the transcripts.
+
+| Test (bench)                      | Task (prompt)                                                                                                         | Arm A → arm B                                                                        | Model     | Runs  | `--check`        |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------- | ----- | ---------------- |
+| Subagent model (`r1-heavy-clone`) | "Start three Explore subagents in parallel", each maps one area of `src/`, then two sentences each; no edits          | `CLAUDE_CODE_SUBAGENT_MODEL=opus` → `=sonnet` + `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` | Opus main | 5 + 5 | none (read-only) |
+| CLAUDE.md size (`r12-claude-md`)  | "Which function decides the 5h percentage the statusline shows…? Answer with file path, function name, one sentence." | repo CLAUDE.md 4590 bytes → 2313 bytes (one section moved to a file read on demand)  | Sonnet    | 3 + 3 | none (read-only) |
+
+**Checks on every run** (`runProblem`; a run that fails one is dropped, not averaged in):
+
+1. Same start: the worktree is reset to the snapshot before each run.
+2. Claude's result is `success`, no permission was denied, the transcript was found.
+3. `--check` exited 0.
+4. `changed:` in `bench compare` lists only the tip under test (env vars, or the two CLAUDE.md files).
+
+**Checks per test**, read from the label JSON:
+
+- Subagent model: every counted run made 3 or more `Agent` calls and had subagent $ above 0; the Sonnet
+  arm's `byModel` holds `claude-sonnet-5-5`, the Opus arm's holds only `claude-opus-5-5`.
+- CLAUDE.md: predicted change in `first context` = bytes removed ÷ 4 = −569 tokens; measured −840.
+
+**Theory vs measured.**
+
+| Tip       | Predicted                                   | Measured                                                  |
+| --------- | ------------------------------------------- | --------------------------------------------------------- |
+| Subagents | −50% subagent $ (Sonnet bills half of Opus) | −54% subagent $; −29% whole bill                          |
+| CLAUDE.md | −569 tokens at session start (bytes ÷ 4)    | −840 tokens: this markdown runs about 2.7 bytes per token |
+
+**"Proven" in the README.** Every counted run of one arm cost less than every counted run of the other:
+subagent $ Opus $0.415-$0.530 vs Sonnet $0.170-$0.250. This is stricter than the `bench compare` verdict,
+which works on total $ only. The other two rows overlap (whole bill of the
+subagent test, CLAUDE.md test): `no clear change`, so the README does not claim them.
+
+**Runs thrown away, and why** (none of their numbers are in the README):
+
+- Subagent test, first try: 0 subagents ran. The repo CLAUDE.md forbids subagents, so Claude read the
+  files itself. Fix: a clone of the repo with that sentence removed, same file in both arms.
+- Second try: the user's global `PreToolUse` hook blocked every `Agent` call. Fix:
+  `-- --settings '{"disableAllHooks":true}'` in both arms.
+  **Limits.** Arm A ran before arm B, and in the subagent test the cost of both arms fell run by run (cache
+  state, order), so alternating A B A B is the next upgrade. 3 to 5 runs per arm, one repo, one task per tip.
+  Not tested yet: a 1-hour prompt cache.
+
+### Reproduce
+
+From this repo, clean env. Subagent model, in a clone without the no-subagent rule:
+
+```sh
+cc-spend bench run r1-heavy-clone --label opus --prompt-file <three-explore-prompt.md> --model opus \
+  --env CLAUDE_CODE_SUBAGENT_MODEL=opus --runs 5 --budget 1.5 \
+  -- --permission-mode bypassPermissions --settings '{"disableAllHooks":true}'
+cc-spend bench run r1-heavy-clone --label sonnet-force --baseline opus \
+  --env CLAUDE_CODE_SUBAGENT_MODEL=sonnet --env CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
+```
+
+## Metrics (`METRICS`)
+
+| Row                     | Source                                                                        |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| $ (cc-spend)            | transcript turns priced by `src/pricing.ts`, repeated lines counted once      |
+| $ (Claude Code)         | `total_cost_usd` of the result                                                |
+| $ subagents             | turns in `subagents/` transcripts                                             |
+| context sent tok        | input + cache read + cache write                                              |
+| input/output/cache tok  | transcript turns                                                              |
+| first context           | the earliest main-thread request: system prompt, CLAUDE.md, tools, the prompt |
+| peak context            | largest main-thread request                                                   |
+| turns                   | `num_turns` of the result                                                     |
+| tool calls, tool output | `tool_use` blocks by name; text length of `tool_result` blocks                |
+| compactions             | `compact_boundary` lines                                                      |
+| wall time, API time     | `duration_ms`, `duration_api_ms` of the result                                |
+| $ by skill / MCP        | Claude Code's `attributionSkill` / `attributionMcpServer` on a turn           |
+
+## Verdict (`compareLabels`)
+
+On $ (cc-spend) medians: `consumes less` / `consumes more` when the medians differ by more than half
+the two labels' run spreads (max − min) together, else `no clear change`. One run per label has no
+spread; the verdict says so. Different prompt hashes → `not comparable`. `changed:` lists every
+fingerprint entry that differs, with the repo paths from `git diff-tree` between the two snapshots.
+`--json` prints the whole comparison.

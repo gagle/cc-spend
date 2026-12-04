@@ -12,11 +12,14 @@ import {
   focusChange,
   focusProgress,
   formatAll,
+  formatMonths,
   formatRecord,
   habitsBetter,
   metricChange,
   METRICS,
   metricValue,
+  monthRanges,
+  monthsJson,
   onTarget,
   pickFocus,
   type RecordEntry,
@@ -540,7 +543,7 @@ describe("formatRecord", () => {
       .toMatchInlineSnapshot(`
       "RECORD #2 DONE  Nov 12 → Nov 18  1 of 5 habits on target
         0 of 5 habits better than the week before
-        focus subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet: ✔ kept"
+        focus subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1: ✔ kept"
     `);
     const first = strip(
       formatRecord(
@@ -830,5 +833,73 @@ describe("recordJson", () => {
       closed: [],
       current: null,
     });
+  });
+});
+
+describe("months", () => {
+  it("monthRanges: calendar months oldest first, this one up to today, across a year end", () => {
+    expect(monthRanges("2026-03-10", 4)).toEqual([
+      { from: "2025-12-01", to: "2025-12-31", days: 31 },
+      { from: "2026-01-01", to: "2026-01-31", days: 31 },
+      { from: "2026-02-01", to: "2026-02-28", days: 28 },
+      { from: "2026-03-01", to: "2026-03-10", days: 10 },
+    ]);
+  });
+
+  it("formatMonths: a row per month, the score against the month before, a trend", () => {
+    const oct = snap({ from: "2026-10-01", to: "2026-10-31", days: 31, usd: 310 });
+    const nov = snap({
+      from: "2026-11-01",
+      to: "2026-11-22",
+      days: 22,
+      usd: 440,
+      growth: 4_000_000,
+      cacheRead: 95,
+      input: 0,
+      cacheWrite: 5,
+    });
+    expect(strip(formatMonths({ months: [oct, nov], today: "2026-11-22" }, false)))
+      .toMatchInlineSnapshot(`
+        "MONTHS  habits by calendar month
+
+         month       cost/M  wasted    hits rebuilt   $ total   $/day  vs month before
+         Oct 2026      $155     10%     80%      6%      $310     $10
+         Nov 2026      $110      7%     95%      5%     $440…     $20  4 of 5 better so far
+         trend           █▆      ▂▁      ▇█      ▁▁
+
+        This month: day 22 of 30. Week by week: cc-spend record --all"
+      `);
+    const worse = formatMonths({ months: [nov, oct], today: "2026-12-05" }, true);
+    expect(worse).toContain("\x1b[1;38;2;248;105;107m0 of 5 better\x1b[0m");
+    expect(strip(worse)).not.toContain("This month");
+    const early = strip(
+      formatMonths({ months: [oct, { ...nov, days: 2 }], today: "2026-11-02" }, false),
+    );
+    expect(early).toMatch(/Nov 2026 .*\$220$/m);
+    const blind = strip(
+      formatMonths(
+        {
+          months: [
+            snap({ usd: 0, growth: 0, input: 0, cacheRead: 0, cacheWrite: 0, habits: null }),
+            oct,
+          ],
+          today: "2026-12-01",
+        },
+        false,
+      ),
+    );
+    expect(blind).toMatch(/Oct 2026 .*\$10$/m);
+    expect(formatMonths({ months: [], today: "2026-11-22" }, false)).toBe(
+      "No use in the last 12 months.",
+    );
+  });
+
+  it("monthsJson: every month with its habit values", () => {
+    const json = monthsJson({ months: [snap()], today: "2026-11-22" }) as {
+      today: string;
+      months: Array<{ values: Record<string, number> }>;
+    };
+    expect(json.today).toBe("2026-11-22");
+    expect(json.months[0]?.values.perMTok).toBe(50);
   });
 });

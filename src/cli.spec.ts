@@ -11,6 +11,7 @@ import type * as InsightsModule from "./insights.js";
 import type * as LiveModule from "./live-tui.js";
 import type { RecordsFile } from "./record.js";
 import type * as RecordStoreModule from "./record-store.js";
+import type * as RepeatsModule from "./repeats.js";
 import type * as ReportModule from "./report.js";
 import type * as SharedModule from "./statusline-shared.js";
 
@@ -51,6 +52,25 @@ vi.mock("./refresh.js", () => ({
   writeFeed: (key: string) => writeFeedMock(key) as unknown,
 }));
 
+const runBenchMock = vi.fn();
+const compareBenchMock = vi.fn();
+const runAgainstBaselineMock = vi.fn();
+const runSuiteMock = vi.fn();
+const curveBenchMock = vi.fn();
+vi.mock("./bench-run.js", () => ({
+  runSuite: (...args: Array<unknown>) => runSuiteMock(...args) as unknown,
+  curveBench: (...args: Array<unknown>) => curveBenchMock(...args) as unknown,
+  runAgainstBaseline: (...args: Array<unknown>) => runAgainstBaselineMock(...args) as unknown,
+  runBench: (...args: Array<unknown>) => runBenchMock(...args) as unknown,
+  compareBench: (...args: Array<unknown>) => compareBenchMock(...args) as unknown,
+}));
+
+const repeatsOutputMock = vi.fn();
+vi.mock("./repeats.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof RepeatsModule>()),
+  repeatsOutput: (...args: Array<unknown>) => repeatsOutputMock(...args) as unknown,
+}));
+
 const catchUpMock = vi.fn().mockReturnValue(true);
 vi.mock("./transcript-index.js", () => ({ catchUp: () => catchUpMock() as unknown }));
 
@@ -67,6 +87,7 @@ const saveRecordsMock = vi.fn();
 vi.mock("./record-store.js", async (importOriginal) => ({
   ...(await importOriginal<typeof RecordStoreModule>()),
   advanceRecord: () => advanceRecordMock() as unknown,
+  monthView: () => ({ months: [], today: "2026-11-12" }),
   saveRecords: (...args: Array<unknown>) => saveRecordsMock(...args) as unknown,
   recordView: (_key: string, file: RecordsFile) => ({
     view: { file, live: null, today: "2026-11-12", closedNow: null },
@@ -106,14 +127,9 @@ vi.mock("./statusline-capture-install.js", () => ({
 }));
 
 const confirmAnswers: Array<boolean> = [];
-const ttl: { value: string | undefined } = { value: undefined };
 vi.mock("./statusline-shared.js", async (importOriginal) => ({
   ...(await importOriginal<typeof SharedModule>()),
   defaultConfirm: () => Promise.resolve(confirmAnswers.shift() ?? false),
-  promptCacheTtl: () => ttl.value,
-  setPromptCacheTtl: (value: string) => {
-    ttl.value = value;
-  },
 }));
 
 const runCalendarTuiMock = vi.fn().mockResolvedValue(0);
@@ -166,7 +182,6 @@ beforeEach(() => {
   accountMock.mockReturnValue(ENTERPRISE);
   installStatuslineMock.mockResolvedValue(INSTALLED);
   confirmAnswers.length = 0;
-  ttl.value = undefined;
   runCalendarTuiMock.mockResolvedValue(0);
   installCaptureOnlyMock.mockResolvedValue({ installed: true, backupPath: null });
   runStatuslineLineMock.mockResolvedValue(0);
@@ -251,7 +266,7 @@ describe("statusline / uninstall", () => {
   it("statusline installs and reports", async () => {
     const { runCli } = await fresh();
     expect(await runCli(["statusline"])).toBe(0);
-    expect(logs).toContain("Installed (vabcd1234).");
+    expect(logs).toEqual(["Installed (vabcd1234)."]);
   });
 
   it("init and statusline refuse a copy in the npx/dlx cache", async () => {
@@ -302,11 +317,15 @@ describe("settings", () => {
 
 describe("doctor", () => {
   it("prints the report and returns its exit code", async () => {
-    doctorReportMock.mockResolvedValue({ text: "✖ node: 22", code: 1 });
+    const checks = [{ status: "fail", name: "node", detail: "22" }];
+    doctorReportMock.mockResolvedValue({ text: "✖ node: 22", code: 1, checks });
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const { runCli } = await fresh();
     expect(await runCli(["doctor"])).toBe(1);
     expect(log).toHaveBeenCalledWith("✖ node: 22");
+    expect(await runCli(["doctor", "--json"])).toBe(1);
+    expect(log).toHaveBeenLastCalledWith(JSON.stringify({ ok: false, checks }, null, 2));
+    await expect(runCli(["doctor", "--json", "x"])).rejects.toThrow("Unknown argument: --json");
   });
 });
 
@@ -396,7 +415,9 @@ describe("report", () => {
       else Reflect.deleteProperty(process.stderr, "isTTY");
     }
     await expect(runCli(["report", "--by", "x"])).rejects.toThrow("--by needs one of");
-    await expect(runCli(["report", "2026-13"])).rejects.toThrow("Unknown period: 2026-13");
+    await expect(runCli(["report", "2026-13"])).rejects.toThrow(
+      "Unknown period: 2026-13\nPeriods: today | yesterday",
+    );
   });
 });
 
@@ -413,7 +434,8 @@ describe("insights", () => {
     expect(log).toHaveBeenLastCalledWith("Nothing to change this week: every habit is on target.");
     expect(writeFeedMock).toHaveBeenCalledWith("dev_example_com");
     expect(await runCli(["insights", "--snooze", "R1", "7d", "--json"])).toBe(0);
-    expect(log).toHaveBeenCalledWith("R1 snoozed until 2026-10-14T00:00:00.000Z");
+    // stdout stays one JSON document: the note goes to stderr
+    expect(errors).toHaveBeenCalledWith("R1 snoozed until 2026-10-14T00:00:00.000Z");
     expect(log).toHaveBeenLastCalledWith("[]");
     catchUpMock.mockReturnValueOnce(false);
     expect(await runCli(["insights", "--snooze", "R1", "0d"])).toBe(0);
@@ -424,6 +446,76 @@ describe("insights", () => {
     expect(log).toHaveBeenLastCalledWith(expect.stringContaining("What cc-spend insights checks"));
     expect(await runCli(["insights", "--rules", "--json"])).toBe(0);
     expect(log).toHaveBeenLastCalledWith(expect.stringContaining('"found": false'));
+  });
+});
+
+describe("bench", () => {
+  it("run hands the parsed args, cwd and a stderr log over; compare prints; bad args throw", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    runBenchMock.mockImplementation(
+      (_args: unknown, _cwd: unknown, say: (line: string) => void) => {
+        say("progress");
+        return 1;
+      },
+    );
+    compareBenchMock.mockReturnValue("table");
+    const { runCli } = await fresh();
+    expect(await runCli(["bench", "run", "spec", "--label", "base", "--prompt", "hi"])).toBe(1);
+    expect(runBenchMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "run", name: "spec", label: "base" }),
+      process.cwd(),
+      expect.any(Function),
+    );
+    expect(errors).toHaveBeenCalledWith("progress");
+    expect(await runCli(["bench", "compare", "spec"])).toBe(0);
+    expect(log).toHaveBeenCalledWith("table");
+    runAgainstBaselineMock.mockImplementation(
+      (_args: unknown, _cwd: unknown, say: (line: string) => void) => {
+        say("baseline progress");
+        return { code: 1, report: "vs base" };
+      },
+    );
+    expect(await runCli(["bench", "run", "spec", "--label", "try", "--baseline", "base"])).toBe(1);
+    expect(runAgainstBaselineMock).toHaveBeenCalledWith(
+      expect.objectContaining({ label: "try", baseline: "base" }),
+      process.cwd(),
+      expect.any(Function),
+    );
+    expect(errors).toHaveBeenCalledWith("baseline progress");
+    expect(log).toHaveBeenCalledWith("vs base");
+    await expect(runCli(["bench", "walk"])).rejects.toThrow(
+      "bench needs run, compare, suite or curve",
+    );
+    curveBenchMock.mockReturnValue("chart");
+    expect(await runCli(["bench", "curve", "s"])).toBe(0);
+    expect(log).toHaveBeenCalledWith("chart");
+    runSuiteMock.mockImplementation((_args: unknown, say: (line: string) => void) => {
+      say("suite progress");
+      return { code: 0, report: "suite chart" };
+    });
+    expect(await runCli(["bench", "suite", "s"])).toBe(0);
+    expect(runSuiteMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "suite", name: "s" }),
+      expect.any(Function),
+    );
+    expect(errors).toHaveBeenCalledWith("suite progress");
+    expect(log).toHaveBeenCalledWith("suite chart");
+  });
+});
+
+describe("repeats", () => {
+  it("prints what repeatsOutput returns for the parsed args; bad args throw", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    repeatsOutputMock.mockReturnValue("groups");
+    const { runCli } = await fresh();
+    expect(await runCli(["repeats", "--session", "ab", "--json"])).toBe(0);
+    expect(repeatsOutputMock).toHaveBeenCalledWith(
+      expect.objectContaining({ sessions: ["ab"], json: true }),
+      expect.any(Date),
+    );
+    expect(log).toHaveBeenCalledWith("groups");
+    await expect(runCli(["repeats", "--min", "1"])).rejects.toThrow("--min needs");
   });
 });
 
@@ -459,6 +551,16 @@ describe("record", () => {
     expect(log).toHaveBeenLastCalledWith("\nThe next record lasts 14 days.");
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("Another index pass"));
     await expect(runCli(["record", "--x"])).rejects.toThrow("Unknown record argument: --x");
+    saveRecordsMock.mockClear();
+    expect(await runCli(["record", "--month"])).toBe(0);
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining("No use in the last 12 months"));
+    expect(saveRecordsMock).not.toHaveBeenCalled();
+    expect(await runCli(["record", "--month", "--json", "--days", "14"])).toBe(0);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('"months": []'));
+    expect(saveRecordsMock).toHaveBeenLastCalledWith(
+      "dev_example_com",
+      expect.objectContaining({ days: 14 }),
+    );
   });
 });
 
@@ -467,7 +569,7 @@ describe("live", () => {
     runLiveMock.mockResolvedValue(0);
     const { runCli } = await fresh();
     expect(await runCli(["live", "--once"])).toBe(0);
-    expect(runLiveMock).toHaveBeenCalledWith({ once: true });
+    expect(runLiveMock).toHaveBeenCalledWith({ once: true, json: false, session: null });
     await expect(runCli(["live", "--x"])).rejects.toThrow("Unknown live argument: --x");
   });
 });
@@ -507,10 +609,9 @@ describe("calendar", () => {
 describe("init", () => {
   it("enterprise on a TTY: statusline, Mon–Fri for this and next month, then the calendar", async () => {
     setTty(true);
-    confirmAnswers.push(true, true, true);
+    confirmAnswers.push(true, true);
     const { runCli } = await fresh();
     expect(await runCli(["init"])).toBe(0);
-    expect(ttl.value).toBe("1h");
     expect(installStatuslineMock).toHaveBeenCalled();
     const config = JSON.parse(readFileSync(configFile(), "utf8")) as {
       laboralDays: Record<string, Record<string, Array<number>>>;
@@ -522,7 +623,7 @@ describe("init", () => {
     expect(logs[0]).toBe("Account: dev@example.com");
   });
 
-  it("the installer's own confirm is pre-answered (init already asked)", async () => {
+  it("the installers' own confirms are pre-answered (init already asked)", async () => {
     confirmAnswers.push(true, false);
     const { runCli } = await fresh();
     await runCli(["init"]);
@@ -545,30 +646,21 @@ describe("init", () => {
       configFile(),
       JSON.stringify({ monthlyCap: 9, laboralDays: { "2026": { "10": [1], "11": [2] } } }),
     );
-    confirmAnswers.push(true, false, true);
+    confirmAnswers.push(true, true);
     const { runCli } = await fresh();
     await runCli(["init"]);
-    expect(confirmAnswers).toEqual([true]); // second answer never consumed
+    expect(confirmAnswers).toEqual([true]); // weekday answer never consumed
   });
 
   it("December rolls the second month into January", async () => {
     vi.setSystemTime(new Date("2026-12-15T10:00:00.000Z"));
-    confirmAnswers.push(true, false, true);
+    confirmAnswers.push(true, true);
     const { runCli } = await fresh();
     await runCli(["init"]);
     const config = JSON.parse(readFileSync(configFile(), "utf8")) as {
       laboralDays: Record<string, Record<string, Array<number>>>;
     };
     expect(config.laboralDays["2027"]?.["1"]).toBeDefined();
-  });
-
-  it("a TTL already set is not asked again", async () => {
-    ttl.value = "5m";
-    accountMock.mockReturnValue({ ...ENTERPRISE, organizationType: "claude_pro" });
-    confirmAnswers.push(true, true);
-    const { runCli } = await fresh();
-    await runCli(["init"]);
-    expect(confirmAnswers).toEqual([true]);
   });
 
   it("Pro stops after the statusline", async () => {
@@ -601,5 +693,30 @@ describe("init", () => {
     const { runCli } = await fresh();
     await runCli(["init"]);
     expect(logs.at(-1)).toContain("No spend cap on this plan (subscription)");
+  });
+});
+
+describe("--account", () => {
+  it("must name an account with files; unattributed only for report", async () => {
+    catchUpMock.mockReturnValue(true);
+    writeFeedMock.mockResolvedValue(undefined);
+    insightsAdviceMock.mockReturnValue([]);
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { emptyRecords } = await import("./record.js");
+    advanceRecordMock.mockReturnValue(emptyRecords());
+    const { runCli } = await fresh();
+    await expect(runCli(["report", "--account", "nope"])).rejects.toThrow(
+      "Unknown account: nope\nKnown: unattributed",
+    );
+    await expect(runCli(["insights", "--account", "nope"])).rejects.toThrow("Known: none yet");
+    await expect(runCli(["record", "--account", "unattributed"])).rejects.toThrow(
+      "Unknown account: unattributed",
+    );
+    mkdirSync(path.dirname(configFile()), { recursive: true });
+    await expect(runCli(["insights", "--account", "nope"])).rejects.toThrow(`Known: ${KEY}`);
+    expect(await runCli(["insights", "--account", KEY])).toBe(0);
+    expect(await runCli(["record", "--account", KEY, "--days", "14", "--json"])).toBe(0);
+    expect(errors).toHaveBeenCalledWith("The next record lasts 14 days.");
   });
 });

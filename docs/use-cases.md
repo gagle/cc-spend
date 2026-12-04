@@ -11,12 +11,11 @@ and hooks would point at files that are cleared later) and ask for
 
 1. Prints the resolved account.
 2. Asks to install the statusline (Y → full shim + prompt gate hook, n → capture-only line).
-3. Offers `"promptCacheTtl": "1h"` when unset (see `docs/prompt-cache.md`).
-4. Pro/Max: stops ("nothing else to configure").
-5. Plan unknown: says to start one Claude Code session first.
-6. Team/Enterprise (or unknown): if this or next month has no laboral days,
+3. Pro/Max: stops ("nothing else to configure").
+4. Plan unknown: says to start one Claude Code session first.
+5. Team/Enterprise (or unknown): if this or next month has no laboral days,
    offers Monday–Friday for both.
-7. Team/Enterprise on a TTY: opens the calendar to adjust holidays and the cap.
+6. Team/Enterprise on a TTY: opens the calendar to adjust holidays and the cap.
 
 ## `cc-spend statusline`
 
@@ -87,20 +86,43 @@ when the subscription is not active) with the Claude Code version of the
 newest session, and the prompt counts (a warn when a day of the last 7 with
 10 or more main-session turns has 0 prompts: the transcript format changed and
 `record` undercounts). Last: the transcript index's last pass and the bytes it left
-behind (a warn when behind or never run).
+behind (a warn when behind or never run). `--json` prints `{ ok, checks: [{ status, name, detail }] }`.
 
 ## `cc-spend report`
 
 Where the $ went, visual by default: total and trend, $ per day, what it paid
 for (new work, history re-reads, cache rebuilds) and a bar per row of `--by`;
 `--session <id>` for one session's $ over time; see `docs/transcript-index.md`.
+Periods (`PERIOD_FORMS`, `resolveRange` in `src/report.ts`): `today`, `yesterday`, `week`
+(default), `month`, `<N>d` (1-366 rolling local days), `YYYY-MM`, `YYYY-MM-DD`, and
+`YYYY-MM-DD..YYYY-MM-DD` (both ends included). A bad one exits 1 and lists them.
 
 ## `cc-spend live`
 
 Full-screen view of every session active in the last 30 minutes, redrawn
 each second: the advisor (scorecard against a lean session, what to do now
-and why) or, with Tab, where the $ went bar by bar. `--once` prints one frame.
+and why) or, with Tab, where the $ went bar by bar. `--once` prints one frame, `--json` the advisor's data per session; `--session <id>` shows only
+that session (no active session with that id prefix → exit 1).
 Read-only. See `docs/live.md`.
+
+## `cc-spend bench`
+
+`bench run <name> --label <l> --prompt <text>` runs the prompt headless (warm-ups, then `--runs`) from a
+snapshot of the working copy and saves every metric (repeat `--prompt` for ordered steps, `--until "<cmd>"`
+to repeat the last one until a command passes; the steps sum into the run); apply a change, run it again under another label;
+`bench compare <name>` prints medians, Δ, tools, $ by skill, what changed and the verdict (`consumes
+less`, `consumes more`, `no clear change`). `bench run <name> --label <new> --baseline <old>` repeats the
+old label's prompt and flags (flags typed now win), then compares; exit 1 when the change consumes more.
+`bench suite <name>` runs the shipped graded tasks (c1 small to c5 medium) on a shipped fixture repo with
+hidden checks; `bench curve <name>` shows $ by task size per label.
+See `docs/bench.md`.
+
+## `cc-spend repeats`
+
+`repeats [period]` lists the tool calls the model repeated (the same call, or a Bash command of the same shape)
+with count, estimated $ and the inputs that change. Each one is a script to write. `--session <id>` (can be
+repeated) and `--since <ISO>` scope it to one task; `--project <path>` to one repo; `--json` for
+scripts. Read-only. See `docs/repeats.md`.
 
 ## `cc-spend record`
 
@@ -108,14 +130,19 @@ How you're doing: each habit against its target, last week and your start (the
 7 days before record #1), with a trend, what to fix next and the week's focus.
 Records (7 days by default) start and end by themselves in the background
 refresher; this command only shows them. `--all` lists every
-record, `--days N` sets the next one's length, `--json` prints the data. Running
+record, `--month` shows the habits month by month, `--days N` sets the next one's length, `--json` prints the data (notes go to stderr, so stdout
+stays one JSON document). Running
 it clears the statusline's `» record #N done …` note. See `docs/record.md`.
 
 ## `cc-spend insights`
 
 What you could save per week, then each finding with a bar, its $, its trend
 against last week (or your start), the fix, the evidence and why; `--rules`
-explains every rule; see `docs/coach.md`.
+explains every rule; `--week` and `--month` together are an error; under `--json` the
+`--snooze` note goes to stderr; see `docs/coach.md`.
+
+`--account <key>` (`report`, `insights`, `record`) must name a folder in `accounts/`
+(`report` also takes `unattributed`); an unknown key exits 1 and lists the known ones.
 
 ## Hidden modes
 
@@ -148,8 +175,11 @@ Claude Code cuts a line that does not fit with `…`; more lines is the fix.
 7. `🔥`/`❄` prompt-cache forecast, color fading with the TTL (see `docs/prompt-cache.md`).
 8. Pro/Max: `⏱ 5h/7d` (hook, else the newer of cache and API; a stale API
    reading only when there is no hook snapshot; placeholder `—/5h —/7d`).
+   Within one window (same reset) the higher % wins: a session's own lagging
+   copy never lowers the shared snapshot, and a fresh API reading raises it.
    A dollar-metered window adds `($used/$limit)`; Opus and Sonnet weekly
-   windows add `NN%/7d-opus`, `NN%/7d-sonnet` when the API sends them.
+   windows add `NN%/7d-opus`, `NN%/7d-sonnet` when the API sends them; a per-model
+   weekly window in the API's `limits[]` (e.g. Fable) always adds `NN%/7d-fable`.
 9. Pro/Max: both windows behind one icon, e.g.
    `⚠ 5h out ~5:22pm (1h13m) · 7d resets Tue 7pm (5d3h)`. Per window:
    `resets` at ≥ 90% (or when the API's `limits[]` severity is not "normal"),

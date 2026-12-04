@@ -112,6 +112,33 @@ describe("ranges", () => {
     });
     expect(resolveRange("2026-13", NOW)).toBeNull();
     expect(resolveRange("soon", NOW)).toBeNull();
+    expect(resolveRange("yesterday", NOW)).toEqual({
+      label: "yesterday",
+      from: "2026-10-06",
+      to: "2026-10-06",
+    });
+    expect(resolveRange("1d", NOW)).toMatchObject({ from: "2026-10-07", to: "2026-10-07" });
+    expect(resolveRange("14d", NOW)).toEqual({
+      label: "last 14 days",
+      from: "2026-09-24",
+      to: "2026-10-07",
+    });
+    expect(resolveRange("0d", NOW)).toBeNull();
+    expect(resolveRange("367d", NOW)).toBeNull();
+    expect(resolveRange("2026-10-03", NOW)).toEqual({
+      label: "2026-10-03",
+      from: "2026-10-03",
+      to: "2026-10-03",
+    });
+    expect(resolveRange("2026-02-30", NOW)).toBeNull();
+    expect(resolveRange("2026-09-28..2026-10-02", NOW)).toEqual({
+      label: "2026-09-28 to 2026-10-02",
+      from: "2026-09-28",
+      to: "2026-10-02",
+    });
+    expect(resolveRange("2026-10-02..2026-09-28", NOW)).toBeNull();
+    expect(resolveRange("2026-10-02..", NOW)).toBeNull();
+    expect(resolveRange("2026-10-01..2026-10-02..2026-10-03", NOW)).toBeNull();
     expect(monthsOf({ label: "", from: "2025-11-20", to: "2026-02-01" })).toEqual([
       "2025-11",
       "2025-12",
@@ -231,6 +258,9 @@ describe("formatReport", () => {
     ).toContain("· 2 API errors");
     expect(formatReport({ ...report, previousUsd: 10 })).toContain("≈ 0% vs the 4 days before");
     expect(formatReport({ ...report, previousUsd: 0 })).not.toContain("days before");
+    expect(formatReport({ ...report, previousUsd: 10, daily: report.daily.slice(0, 1) })).toContain(
+      "vs the day before",
+    );
     expect(formatReport(report, { color: true })).toContain("\x1b[38;2;80;220;120m▼ 50%");
     expect(formatReport({ ...report, rows: [] })).toBe("No usage in last 7 days.");
     const time = (turnMs: number): string =>

@@ -310,9 +310,11 @@ export function formatCheck(check: Check): string {
 }
 
 /** `cc-spend doctor`: one line per check; exit code 1 when any check fails. */
-export async function doctorReport(
-  now: Date = new Date(),
-): Promise<{ readonly text: string; readonly code: number }> {
+export async function doctorReport(now: Date = new Date()): Promise<{
+  readonly text: string;
+  readonly code: number;
+  readonly checks: ReadonlyArray<Check>;
+}> {
   const checks = [
     checkNode(process.versions.node),
     ok("cc-spend", packageVersion()),
@@ -324,5 +326,6 @@ export async function doctorReport(
   return {
     text: checks.map(formatCheck).join("\n"),
     code: checks.some((check) => check.status === "fail") ? 1 : 0,
+    checks,
   };
 }

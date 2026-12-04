@@ -105,6 +105,23 @@ describe("mergeRateLimitWindow", () => {
     });
     expect(mergeRateLimitWindow({}, 90, 2)).toEqual({ pct: null, resetsAt: null });
   });
+
+  it("same window: a lower % (another session's older reading) never lowers the snapshot", async () => {
+    const { mergeRateLimitWindow } = await fresh();
+    expect(mergeRateLimitWindow({ used_percentage: 26, resets_at: 7 }, 43, 7)).toEqual({
+      pct: 43,
+      resetsAt: 7,
+    });
+    expect(mergeRateLimitWindow({ resets_at: 7 }, 43, 7)).toEqual({ pct: 43, resetsAt: 7 });
+    expect(mergeRateLimitWindow({ used_percentage: 26, resets_at: 7 }, null, 7)).toEqual({
+      pct: 26,
+      resetsAt: 7,
+    });
+    expect(mergeRateLimitWindow({ used_percentage: 5, resets_at: 8 }, 43, 7)).toEqual({
+      pct: 5,
+      resetsAt: 8,
+    });
+  });
 });
 
 describe("resolveRateLimits", () => {
@@ -132,6 +149,23 @@ describe("resolveRateLimits", () => {
       sevenDayResetsAt: null,
       source: "hook",
     });
+  });
+
+  it("hook data: a fresh API reading of the same window with a higher % raises it", async () => {
+    const { resolveRateLimits } = await fresh();
+    const same = { ...api, fiveHour: { pct: 43, resetsAt: nowSec + 100 } };
+    expect(resolveRateLimits(true, cache, same, NOW)).toMatchObject({
+      fiveHourPct: 43,
+      fiveHourResetsAt: nowSec + 100,
+      source: "hook",
+    });
+    // another window (other reset), a lower %, or a failed fetch: the hook value stays
+    expect(resolveRateLimits(true, cache, api, NOW).fiveHourPct).toBe(10);
+    const lower = { ...api, fiveHour: { pct: 5, resetsAt: nowSec + 100 } };
+    expect(resolveRateLimits(true, cache, lower, NOW).fiveHourPct).toBe(10);
+    expect(resolveRateLimits(true, cache, { ...same, stale: true }, NOW).fiveHourPct).toBe(10);
+    const seven = { ...api, fiveHour: null, sevenDay: { pct: 50, resetsAt: nowSec - 1 } };
+    expect(resolveRateLimits(true, cache, seven, NOW).sevenDayPct).toBeNull();
   });
 
   it("a stale API reading never beats a hook snapshot, but stands in when there is none", async () => {

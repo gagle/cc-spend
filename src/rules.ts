@@ -117,8 +117,9 @@ export const RULE_INFO: ReadonlyArray<RuleInfo> = [
     checks: "Subagent turns on an Opus, Fable or Mythos model.",
     why: "Subagents mostly search and read; a premium model bills the same tokens at 2-5x Sonnet.",
     estimate: "What those turns would cost less on Sonnet 5.5.",
-    fix: "CLAUDE_CODE_SUBAGENT_MODEL=sonnet, or model: in the agent file.",
-    action: "subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet",
+    fix: "CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (without FORCE, built-in agents such as Explore keep the main model), or model: in the agent file.",
+    action:
+      "subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1",
   },
   {
     id: "R2",
@@ -260,7 +261,7 @@ function premiumSubagents(input: CoachInput): Draft | null {
       kind: "env",
       key: "CLAUDE_CODE_SUBAGENT_MODEL",
       value: "sonnet",
-      text: "Run subagents on Sonnet (or set model: in the agent file)",
+      text: "Run subagents on Sonnet, with CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (or set model: in the agent file)",
     },
   };
 }

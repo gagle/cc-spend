@@ -20,6 +20,10 @@ own, under `~/.config/cc-spend/`.
 
 Zero runtime dependencies. No server, no analytics, no message text stored.
 
+**One goal: lower your AI bill.** Every part of cc-spend exists to cut the
+tokens and $ you spend: seeing the cost, the tips, the record and the bench
+all serve that goal.
+
 ## Pro / Max: your real limits, before you hit them
 
 ![cc-spend statusline on a Pro plan: session and prompt $, cache countdown, 5h and 7d limits, one tip](https://raw.githubusercontent.com/gagle/cc-spend/main/media/statusline-pro.png)
@@ -69,6 +73,11 @@ grid, one grid row per statusline line, and watch the preview change.
    $ and the exact fix.
 3. **Check.** `cc-spend record` scores your habits week by week against
    your own baseline.
+4. **Automate.** `cc-spend repeats` lists the tool calls the model made
+   again and again (same call, or same shape with other inputs), with their
+   $. Turn each one into a script and the model stops paying for it.
+5. **Prove.** `cc-spend bench run … --baseline base` runs a saved task
+   again after a change and says if it consumes less.
 
 `record` needs no start or stop. The first week starts by itself, and the 7
 days before it become your start. It scores how you work, not how much: a
@@ -79,7 +88,72 @@ busy week does not look worse.
 Each week gets one focus (your costliest habit), and the advisor follows your
 trend: a habit that got worse than last week moves to the top of `insights`
 and of the statusline tip (`▲ up on last week`). `--all` lists every week,
-`--days 14` changes the length.
+`--month` shows month by month, `--days 14` changes the length.
+
+## Measured, not guessed
+
+The Claude Code docs give cost advice. cc-spend runs it and shows the bill.
+
+> **Sonnet subagents: −54% subagent spend.** Docs: Sonnet "costs less than
+> Opus". Measured: all 5 Sonnet runs cost less than the cheapest of 5 Opus runs.
+
+| Docs say                                                         | We measured                                                                                  | Proven?                                  |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Sonnet costs less than Opus; subagents inherit the session model | Explore subagents on Sonnet: $0.45 → $0.21 per run (−54%); half the Opus price predicts −50% | **Yes**, 5 + 5 runs, no overlap          |
+| Keep CLAUDE.md short: it loads into every session                | CLAUDE.md halved (4590 → 2313 bytes): −840 tokens at start, $ −43%                           | Not yet: the run-to-run spread is larger |
+| (same subagent test, whole bill)                                 | $0.54 → $0.38 per run (−29%)                                                                 | Not yet: the main session's cost drifted |
+
+So: force Sonnet on subagents
+(`CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`).
+
+### How it was tested
+
+**The plan.** Take one cost tip from the Claude Code docs. Run the same task
+twice: arm A without the tip, arm B with it. Change nothing else. Run each arm
+3 to 5 times and compare the medians.
+
+| Test      | Task given to Claude                         | Arm A                | Arm B                      | Runs  |
+| --------- | -------------------------------------------- | -------------------- | -------------------------- | ----- |
+| Subagents | "Start three Explore subagents…" (read-only) | subagents on Opus    | subagents forced to Sonnet | 5 + 5 |
+| CLAUDE.md | "Which function decides the 5h percentage…"  | CLAUDE.md 4590 bytes | CLAUDE.md 2313 bytes       | 3 + 3 |
+
+**What was checked on every run.** A run is counted only when all of these are true:
+
+1. It started from the same files: a fresh copy of the repo, reset before each run.
+2. Claude finished with success, no permission was denied, and the transcript was found.
+3. The tip was really in effect: every subagent run made 3 or more Explore calls,
+   and the Sonnet arm's bill shows Sonnet.
+4. Only the tip differs: cc-spend records the Claude Code version, the env, the
+   settings and the repo files of each arm and lists what differs between them.
+
+A first warm-up run per arm fills the prompt cache and is not counted. The
+setup was default Claude Code (no proxy), Opus as the main model (Sonnet for
+the CLAUDE.md test), Claude Code 2.1.331, 2026-11-26 to 2026-12-02.
+
+**"Proven"** means every run of one arm cost less than every run of the other.
+**"Not yet"** means the runs overlap, so the gap could be chance.
+
+The tests ran arm A first, then arm B. The full plan, the
+runs that were thrown away and why, and the commands to reproduce:
+[docs/bench.md](docs/bench.md#the-readme-benchmark-plan-and-checks).
+
+### Measure your own harness
+
+Changed a skill, CLAUDE.md, a hook, an MCP server or an env var? Find out if
+it costs less, on your repo and your task:
+
+```sh
+# once: the baseline, on a real task
+cc-spend bench run my-task --label base --prompt "<a real task>" --runs 5 \
+  --check "pnpm test" -- --permission-mode bypassPermissions
+
+# after each change: same prompt and flags, then the verdict
+cc-spend bench run my-task --label try1 --baseline base
+```
+
+It prints every metric side by side ($, tokens, turns, tools, time) and one
+verdict: `consumes less`, `no clear change` or `consumes more`. Exit code 1 on
+`consumes more`, so a script or CI job can stop a change that costs more.
 
 ## What `insights` checks
 
@@ -90,21 +164,21 @@ terminal and marks the rules found now. Findings under $0.50 are hidden;
 
 ![cc-spend insights: what you could save per week, each finding with its bar, trend vs last week, fix, evidence and why](https://raw.githubusercontent.com/gagle/cc-spend/main/media/insights.png)
 
-| ID  | Finding                      | Why it costs                                                                                                  | Fix                                                                                                              |
-| --- | ---------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| R1  | Subagents on a premium model | Subagents mostly search and read; a premium model bills the same tokens at 2-5x Sonnet.                       | CLAUDE_CODE_SUBAGENT_MODEL=sonnet, or model: in the agent file.                                                  |
-| R2  | Fast mode                    | Fast mode bills every token at 2x the standard rate.                                                          | Turn fast mode off (/fast, setting fastMode=false).                                                              |
-| R3  | High effort thinking         | Thinking bills as output, the most expensive token; high effort is enough for most tasks.                     | Use high effort by default (/effort, setting effortLevel=high).                                                  |
-| R4  | Prompt cache re-paid         | After a miss the whole context is written again at 1.25-2x the input rate instead of read at about 0.05-0.1x. | /compact before a break; run long commands in the background; keep the MCP servers and tools stable mid-session. |
-| R5  | Deep context                 | Every turn, each tool call included, re-reads the whole context; the part above 200k is paid each time.       | Auto-compact before 200k (/autocompact 200k), or start fresh for a new task.                                     |
-| R6  | Outlier session              | One runaway session (a loop, a huge file, the wrong model) can cost more than a normal day.                   | cc-spend report week --by session, then report --session <id> to see what it did.                                |
-| R7  | Unused MCP servers           | A server loads into every turn of every session, used or not.                                                 | Turn off servers a project does not use (/mcp) or remove them from .mcp.json.                                    |
-| R8  | Running out early            | At the limit work stops until the reset; the cost is time, not $.                                             | Slow down, or move routine work to a cheaper model.                                                              |
-| R9  | Older model                  | The newer model is at least as good for the same or a lower price.                                            | Switch with /model, and update the default model in your settings.                                               |
-| R10 | Most spend re-reads context  | Long sessions spend most of their $ re-reading history, not producing new work.                               | /compact at natural breaks, /clear between unrelated tasks.                                                      |
-| R11 | Context sent again and again | Context the model already had was sent again at write prices, often after a cold cache or a model switch.     | Avoid long mid-session breaks (/compact before one); do not switch models on a big context.                      |
-| R12 | Large instruction files      | They load into every turn; each extra 1k tokens is paid on every turn of every session.                       | Trim them; move rare detail into files read on demand.                                                           |
-| R13 | Cache expires in breaks      | The default cache lives 5 min; a 5-60 min break re-writes the whole context, a 1h cache would have read it.   | Set "promptCacheTtl": "1h" in the project's .claude/settings.json (or ~/.claude/settings.json for all).          |
+| ID  | Finding                      | Why it costs                                                                                                  | Fix                                                                                                                                                                     |
+| --- | ---------------------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1  | Subagents on a premium model | Subagents mostly search and read; a premium model bills the same tokens at 2-5x Sonnet.                       | CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (without FORCE, built-in agents such as Explore keep the main model), or model: in the agent file. |
+| R2  | Fast mode                    | Fast mode bills every token at 2x the standard rate.                                                          | Turn fast mode off (/fast, setting fastMode=false).                                                                                                                     |
+| R3  | High effort thinking         | Thinking bills as output, the most expensive token; high effort is enough for most tasks.                     | Use high effort by default (/effort, setting effortLevel=high).                                                                                                         |
+| R4  | Prompt cache re-paid         | After a miss the whole context is written again at 1.25-2x the input rate instead of read at about 0.05-0.1x. | /compact before a break; run long commands in the background; keep the MCP servers and tools stable mid-session.                                                        |
+| R5  | Deep context                 | Every turn, each tool call included, re-reads the whole context; the part above 200k is paid each time.       | Auto-compact before 200k (/autocompact 200k), or start fresh for a new task.                                                                                            |
+| R6  | Outlier session              | One runaway session (a loop, a huge file, the wrong model) can cost more than a normal day.                   | cc-spend report week --by session, then report --session <id> to see what it did.                                                                                       |
+| R7  | Unused MCP servers           | A server loads into every turn of every session, used or not.                                                 | Turn off servers a project does not use (/mcp) or remove them from .mcp.json.                                                                                           |
+| R8  | Running out early            | At the limit work stops until the reset; the cost is time, not $.                                             | Slow down, or move routine work to a cheaper model.                                                                                                                     |
+| R9  | Older model                  | The newer model is at least as good for the same or a lower price.                                            | Switch with /model, and update the default model in your settings.                                                                                                      |
+| R10 | Most spend re-reads context  | Long sessions spend most of their $ re-reading history, not producing new work.                               | /compact at natural breaks, /clear between unrelated tasks.                                                                                                             |
+| R11 | Context sent again and again | Context the model already had was sent again at write prices, often after a cold cache or a model switch.     | Avoid long mid-session breaks (/compact before one); do not switch models on a big context.                                                                             |
+| R12 | Large instruction files      | They load into every turn; each extra 1k tokens is paid on every turn of every session.                       | Trim them; move rare detail into files read on demand.                                                                                                                  |
+| R13 | Cache expires in breaks      | The default cache lives 5 min; a 5-60 min break re-writes the whole context, a 1h cache would have read it.   | Set "promptCacheTtl": "1h" in the project's .claude/settings.json (or ~/.claude/settings.json for all).                                                                 |
 
 All $ are API-equivalent estimates from your local transcripts, not a bill.
 On Pro/Max each $ also shows as points of the 7-day limit, once cc-spend has
@@ -116,13 +190,15 @@ measured the $ per 1%.
 cc-spend init         # first-run setup
 cc-spend statusline   # install or update the statusline
 cc-spend insights     # what to change to spend less, with $ and the fix
-cc-spend record       # how you're doing: habits vs target, last week and your start (--all, --days N)
+cc-spend record       # how you're doing: habits vs target, last week and your start (--all, --month, --days N)
 cc-spend report       # where the $ went: trend, $ per day, bars by model, project, … (--by, --session <id>)
 cc-spend live         # live view of every open session (Tab: details, q: quit)
+cc-spend repeats      # tool calls the model repeated: candidates for scripts (--session, --project, --json)
+cc-spend bench        # run a task before/after a change, compare (run --baseline <label>, compare)
 cc-spend calendar     # work days, daily max, history (Team/Enterprise)
 cc-spend settings     # choose and order the statusline parts
-cc-spend doctor       # check Node, Claude Code, the statusline, hooks, files
-cc-spend uninstall    # remove it and restore your old statusline
+cc-spend doctor       # check Node, Claude Code, the statusline, hooks, files (--json)
+cc-spend uninstall    # remove it, restore your old statusline
 ```
 
 ## Privacy

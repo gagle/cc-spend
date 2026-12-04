@@ -68,6 +68,7 @@ export interface ApiWindow {
 /** A model or product weekly window beside the main two (`seven_day_opus` → key "opus"). */
 export interface ApiExtraWindow extends ApiWindow {
   readonly key: string;
+  readonly model?: boolean; // a per-model window from `limits[]` (e.g. "fable"): always shown
 }
 
 /** Plan facts from `/api/oauth/profile`, refreshed at most daily by the refresher (`doctor` shows them). */

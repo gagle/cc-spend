@@ -7,3 +7,6 @@ docs/claude-code-upstream
 # release-please writes these; its format wins
 CHANGELOG.md
 .release-please-manifest.json
+# The model reads it: table padding would cost tokens on every /spec
+assets/skills/spec/SKILL.md
+# Model output, kept byte for byte as the benchmark made it

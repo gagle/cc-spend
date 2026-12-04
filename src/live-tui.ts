@@ -1,6 +1,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 
 import { accountKey, resolveActiveAccount } from "./account.js";
+import { adviseNow, contextStatus, scorecard } from "./advisor.js";
 import { feedFile } from "./config.js";
 import { type FeedState, type LiveView, parseFeed, renderLive } from "./live-render.js";
 import { requestApiRefresh, writeFeed } from "./refresh.js";
@@ -9,6 +10,7 @@ import {
   addSessionTurn,
   newSession,
   type SessionModel,
+  sessionUsd,
 } from "./session-model.js";
 import { listTranscripts, projectsDir, scopeOf } from "./transcript-index.js";
 import { parseCompaction, parseTurn } from "./transcript-parse.js";
@@ -139,15 +141,65 @@ export function liveKey(data: string): LiveKey {
 
 export interface LiveArgs {
   readonly once: boolean;
+  readonly json: boolean; // one snapshot as JSON, then exit
+  readonly session: string | null; // only the session whose id starts with this
 }
 
 export function parseLiveArgs(argv: ReadonlyArray<string>): LiveArgs | string {
   let once = false;
-  for (const arg of argv) {
+  let json = false;
+  let session: string | null = null;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string;
     if (arg === "--once") once = true;
-    else return `Unknown live argument: ${arg}`;
+    else if (arg === "--json") json = true;
+    else if (arg === "--session") {
+      session = argv[++i] ?? "";
+      if (session === "") return "--session needs a session id (or its first characters)";
+    } else return `Unknown live argument: ${arg}`;
   }
-  return { once };
+  return { once: once || json, json, session };
+}
+
+/** `live --json`: per active session (or the one `--session` names) the advisor's numbers and tips, the
+ * same ones the advisor view draws, for scripts such as the /spec context check. */
+export function liveJson(
+  sessions: ReadonlyArray<SessionModel>,
+  nowMs: number,
+  feed: FeedState,
+  session: string | null,
+): unknown {
+  const ok = feed.kind === "ok" ? feed.feed : null;
+  return {
+    at: new Date(nowMs).toISOString(),
+    // account-wide, from feed.json: null when no feed (no init / no refresh yet) or no reading
+    limits: { fiveHour: ok?.limits.fiveHour ?? null, sevenDay: ok?.limits.sevenDay ?? null },
+    budget: ok?.budget ?? null,
+    sessions: sessions
+      .filter((s) => session === null || s.sessionId.startsWith(session))
+      .map((s) => {
+        const last = s.lastMain;
+        const warmUntilMs = last === null ? null : last.ms + s.ttlSeconds * 1000;
+        return {
+          sessionId: s.sessionId,
+          project: s.project,
+          branch: s.branch,
+          turns: s.turns,
+          usd: sessionUsd(s),
+          model: last?.model ?? null,
+          context: last?.context ?? null,
+          contextStatus: last === null ? null : contextStatus(last.context),
+          cache: {
+            ttlSeconds: s.ttlSeconds,
+            warm: warmUntilMs !== null && nowMs < warmUntilMs,
+            warmUntil: warmUntilMs === null ? null : new Date(warmUntilMs).toISOString(),
+            recacheTokensIfCold: last?.cached ?? null,
+          },
+          scores: scorecard(s),
+          tips: adviseNow(s, nowMs, ok),
+        };
+      }),
+  };
 }
 
 /**
@@ -163,12 +215,26 @@ export async function runLive(args: LiveArgs): Promise<number> {
   const state = newLiveState();
   poll(state, Date.now(), true);
   let feed = readFeedState(key);
+  const shown = (nowMs: number): ReadonlyArray<SessionModel> =>
+    activeSessions(state, nowMs).filter(
+      (s) => args.session === null || s.sessionId.startsWith(args.session),
+    );
+  if (args.session !== null && shown(Date.now()).length === 0) {
+    process.stderr.write(`No active session starts with ${args.session}\n`);
+    return 1;
+  }
+  if (args.json) {
+    const nowMs = Date.now();
+    const json = liveJson(shown(nowMs), nowMs, feed, args.session);
+    process.stdout.write(`${JSON.stringify(json, null, 2)}\n`);
+    return 0;
+  }
   let feedMtime = mtimeMs(feedFile(key));
   let selected = 0;
   let view: LiveView = "advisor";
 
   const frame = (): ReadonlyArray<string> => {
-    const sessions = activeSessions(state, Date.now());
+    const sessions = shown(Date.now());
     selected = Math.min(selected, Math.max(0, sessions.length - 1));
     return renderLive({
       sessions,

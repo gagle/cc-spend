@@ -75,10 +75,12 @@ subagent-line.ts       hidden --subagent-statusline: agent-panel rows (model, ef
 meter.ts               pure terminal meters: bar, stacked bar, sparkline, the context-bar color ramp
 session-model.ts       pure per-session model from transcript turns ($ split, time series, cache estimate)
 live-render.ts         pure frame of `live`; summary rows shared with `report --session`
-live-tui.ts            `live`: tails active transcripts, reads feed.json, 1 s redraw loop (read-only)
+live-tui.ts            `live`: tails active transcripts, reads feed.json, 1 s redraw loop, `--json` snapshot (read-only)
 session-report.ts      `report --session`: one session's files → burn-up and summary
-record.ts              pure record: snapshots, habit scores, lifecycle, the `record` screen
-record-store.ts        records.json, snapshots from the index, `advanceRecord`, `record` args
+record.ts              pure record: snapshots, habit scores, lifecycle, the `record` and `--month` screens
+record-store.ts        records.json, snapshots from the index, `advanceRecord`, `monthView`, `record` args
+bench.ts               pure `bench`: args, transcript metrics, comparison, verdict, render
+bench-run.ts           `bench` I/O: git snapshot + worktree, fingerprint, `claude -p` runs, label files
 ```
 
 `live` and `report --session` read transcripts on their own; they never write

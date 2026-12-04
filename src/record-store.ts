@@ -16,6 +16,9 @@ import {
   daysBetween,
   daysSoFar,
   emptyRecords,
+  monthRanges,
+  MONTHS_SHOWN,
+  type MonthView,
   type RecordEntry,
   recordNotice,
   type RecordsFile,
@@ -182,17 +185,25 @@ export function recordFeed(accountKey: string): { readonly notice: string | null
 
 export interface RecordArgs {
   readonly all: boolean;
+  readonly month: boolean;
   readonly json: boolean;
   readonly days: number | null; // length of the next record
+  readonly account: string | null; // null = the active account
 }
 
 export function parseRecordArgs(argv: ReadonlyArray<string>): RecordArgs | string {
   let all = false;
+  let month = false;
   let json = false;
   let days: number | null = null;
+  let account: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--all") all = true;
+    else if (arg === "--account") {
+      account = argv[++i] ?? "";
+      if (account === "") return "--account needs an account key";
+    } else if (arg === "--month") month = true;
     else if (arg === "--json") json = true;
     else if (arg === "--days") {
       const value = Number(argv[i + 1]);
@@ -202,7 +213,17 @@ export function parseRecordArgs(argv: ReadonlyArray<string>): RecordArgs | strin
       i += 1;
     } else return `Unknown record argument: ${String(arg)}`;
   }
-  return { all, json, days };
+  if (all && month) return "--all and --month are two views: pick one";
+  return { all, month, json, days, account };
+}
+
+/** `cc-spend record --month`: the last MONTHS_SHOWN calendar months that have use, this one so far. */
+export function monthView(accountKey: string, now: Date): MonthView {
+  const today = localDateKey(now);
+  const months = monthRanges(today, MONTHS_SHOWN)
+    .map(({ from, to, days }) => snapshotFor(accountKey, from, to, days, now))
+    .filter((snapshot) => snapshot.turns > 0);
+  return { months, today };
 }
 
 /** The view `cc-spend record` prints, and the records with the closed one marked as seen. */

@@ -9,6 +9,8 @@ export const OPERATIONS = [
   "insights",
   "live",
   "record",
+  "bench",
+  "repeats",
 ] as const;
 export type Operation = (typeof OPERATIONS)[number];
 

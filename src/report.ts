@@ -20,7 +20,6 @@ import {
   rollupUsd,
 } from "./transcript-parse.js";
 
-export const PERIODS = ["today", "week", "month", "30d"] as const;
 export const DIMENSIONS = ["model", "project", "component", "subagent", "session", "day"] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 
@@ -43,17 +42,48 @@ function daysBack(now: Date, back: number): string {
   return localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - back));
 }
 
-/** `today`, `week` (rolling 7 local days), `month` (local month to date), `30d`, or `YYYY-MM`; null = bad. */
+/** The period forms `report` takes, for its errors and help. */
+export const PERIOD_FORMS =
+  "today | yesterday | week | month | <N>d (1-366) | YYYY-MM | YYYY-MM-DD | YYYY-MM-DD..YYYY-MM-DD";
+
+/** A real local calendar day `YYYY-MM-DD` (no 2026-02-30). */
+function isDay(text: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  return (
+    m !== null && localDateKey(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) === text
+  );
+}
+
+/**
+ * `today`, `yesterday`, `week` (rolling 7 local days), `month` (local month to date), `<N>d` (rolling N
+ * local days, 1-366), `YYYY-MM`, `YYYY-MM-DD` (one day) or `YYYY-MM-DD..YYYY-MM-DD` (both ends included);
+ * null = bad.
+ */
 export function resolveRange(period: string, now: Date): DayRange | null {
   const today = localDateKey(now);
   if (period === "today") return { label: "today", from: today, to: today };
+  if (period === "yesterday") {
+    const day = daysBack(now, 1);
+    return { label: "yesterday", from: day, to: day };
+  }
   if (period === "week") return { label: "last 7 days", from: daysBack(now, 6), to: today };
-  if (period === "30d") return { label: "last 30 days", from: daysBack(now, 29), to: today };
   if (period === "month")
     return { label: today.slice(0, 7), from: `${today.slice(0, 7)}-01`, to: today };
-  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(period);
-  if (!match) return null;
-  return { label: period, from: `${period}-01`, to: `${period}-31` };
+  const days = /^(\d{1,3})d$/.exec(period);
+  if (days) {
+    const n = Number(days[1]);
+    if (n < 1 || n > 366) return null;
+    return { label: `last ${String(n)} days`, from: daysBack(now, n - 1), to: today };
+  }
+  if (/^(\d{4})-(0[1-9]|1[0-2])$/.test(period)) {
+    return { label: period, from: `${period}-01`, to: `${period}-31` };
+  }
+  if (isDay(period)) return { label: period, from: period, to: period };
+  const [from, to, extra] = period.split("..");
+  if (extra === undefined && from && to && isDay(from) && isDay(to) && from <= to) {
+    return { label: `${from} to ${to}`, from, to };
+  }
+  return null;
 }
 
 /** Months a range touches, `YYYY-MM`. */
@@ -422,7 +452,7 @@ function versus(report: Report, color: boolean): string {
   const now = rollupUsd(report.total);
   if (report.previousUsd <= 0) return "";
   const relative = Math.round(((now - report.previousUsd) / report.previousUsd) * 100);
-  const text = `${relative > 0 ? "▲" : relative < 0 ? "▼" : "≈"} ${String(Math.abs(relative))}% vs the ${String(report.daily.length)} days before`;
+  const text = `${relative > 0 ? "▲" : relative < 0 ? "▼" : "≈"} ${String(Math.abs(relative))}% vs ${report.daily.length === 1 ? "the day" : `the ${String(report.daily.length)} days`} before`;
   if (relative === 0) return DIM(text, color);
   return paint(relative < 0 ? "80;220;120" : "248;105;107", text, color);
 }
@@ -575,6 +605,7 @@ export function parseReportArgs(argv: ReadonlyArray<string>): ReportArgs | strin
   let json = false;
   let account: string | null = null;
   let session: string | null = null;
+  let periodSet = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     if (arg === "--json") json = true;
@@ -590,8 +621,9 @@ export function parseReportArgs(argv: ReadonlyArray<string>): ReportArgs | strin
     } else if (arg === "--account") {
       account = argv[++i] ?? "";
       if (account === "") return "--account needs an account key";
-    } else if ((PERIODS as ReadonlyArray<string>).includes(arg) || /^\d{4}-\d{2}$/.test(arg)) {
-      period = arg;
+    } else if (!arg.startsWith("-") && !periodSet) {
+      period = arg; // resolveRange checks it
+      periodSet = true;
     } else return `Unknown report argument: ${arg}`;
   }
   return { period, by, json, account, session };
