@@ -7,11 +7,11 @@ later session continues from the folder's main.md after `/clear`. The skill's ow
 
 ## Files
 
-| Asset                                  | Installed as                              | Role                                                                                                                                                          |
-| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `assets/skills/spec/SKILL.md`          | `~/.claude/skills/spec/SKILL.md`          | the skill: planning procedure, file contracts, the protocol copied into every main.md                                                                         |
-| `assets/skills/spec/spec-tool.mjs`     | `~/.claude/skills/spec/spec-tool.mjs`     | spec folder bookkeeping: `new`, `next`, `add`, `state`, `log`, `status`, `task`, `checkpoint`, `show`, `commit`, `resume`, `verify`, `repeats`, `--self-test` |
-| `assets/skills/spec/context-check.mjs` | `~/.claude/skills/spec/context-check.mjs` | context size, usage limits and checkpoint verdict from `cc-spend live --json --session <id>` (transcript fallback), exit 0/2/3/4                              |
+| Asset                                  | Installed as                              | Role                                                                                                                                                                                                                            |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assets/skills/spec/SKILL.md`          | `~/.claude/skills/spec/SKILL.md`          | the skill: planning procedure, task file template, models, quality checks (loaded only by `/spec`)                                                                                                                              |
+| `assets/skills/spec/spec-tool.mjs`     | `~/.claude/skills/spec/spec-tool.mjs`     | the main.md protocol (`mainMd`) and the spec folder bookkeeping: `new`, `begin`, `finish`, `run`, `next`, `add`, `state`, `log`, `status`, `task`, `checkpoint`, `show`, `commit`, `resume`, `verify`, `repeats`, `--self-test` |
+| `assets/skills/spec/context-check.mjs` | `~/.claude/skills/spec/context-check.mjs` | context size, usage limits and checkpoint verdict from `cc-spend live --json --session <id>` (transcript fallback), exit 0/2/3/4                                                                                                |
 
 Both scripts are Node stdlib only (cc-spend already requires Node, Python is not on every Windows machine).
 `SKILL.md` is excluded from prettier (`.prettierignore`): padded tables would cost tokens on every `/spec`.
@@ -39,10 +39,37 @@ version (`specSkillStatus`, `checkSpecSkill` in `src/doctor.ts`).
 `cc-spend uninstall` calls `uninstallSpecSkill`: when `SKILL.md` carries the marker, it removes each of the three
 files that still carries it, plus `.state/`, then the folder if it is empty. Spec folders are user data and stay.
 
+## Footprint
+
+Every token the skill puts in a context is re-sent on each later turn, so the text is kept small:
+
+- `SKILL.md` holds only what planning needs (about 6 KB). The main.md protocol is not in it: `new` writes main.md
+  from `mainMd` in `spec-tool.mjs` (about 4 KB, with `ST` / `CC` set to the absolute commands of this folder), so the
+  planning session never reads or copies it.
+- A task session makes two bookkeeping calls: `begin` (picks the task, sets it `DOING`, prints its file and newest
+  checkpoint section) and `finish` (status, Current state, log line, repeats when on, commit, resume line).
+- `context-check.mjs` runs as a prefix of a step's own Bash command (`CC; <cmd>`), not as its own call; the command
+  keeps its exit code and the check's status word (`ok`, `new-session`, `checkpoint`, `limit:`, `compacted`) is in
+  the output.
+
+Measured against the earlier skill: `benchmarks/pelican-aaa/README.md`.
+
+## Unattended run
+
+`spec-tool.mjs run [--max N] [--claude PATH] [-- <claude args>]` does what a person does after each turn: a fresh
+`claude -p "<resume line>" --model <task model>` per turn (`SPEC_AUTO=1`: the protocol's model check is skipped, the
+runner already chose the model). It stops with exit 0 when `resume` says `Spec done`, exit 3 when the next task waits
+on the user (GATE, BLOCKED), exit 1 when claude fails or a turn adds no commit to the spec folder (nothing moved), or
+after `--max` turns (30). Headless sessions cannot answer permission prompts: pass the mode after `--`.
+
+`cc-spend bench run --next-prompt "<cmd>"` does the same inside a benchmark (each repeated step's prompt is the
+command's stdout, the resume line).
+
 ## Spec folders
 
-`spec-tool.mjs new "<words>"` creates `<SPEC_HOME>/<YYYY-MM-DD>-<slug>/`, adds `-2`, `-3`… instead of overwriting,
-runs `git init` and prints the absolute path. `SPEC_HOME` defaults to `~/.claude/specs` (`os.homedir()`, the same
+`spec-tool.mjs new "<words>"` creates `<SPEC_HOME>/<YYYY-MM-DD>-<slug>/` with main.md, context.md (empty sections),
+tasks.md (header), log.md and `tasks/`, adds `-2`, `-3`… instead of overwriting, runs `git init` and prints the
+absolute path. `SPEC_HOME` defaults to `~/.claude/specs` (`os.homedir()`, the same
 on every OS). The model never builds the path by hand. Why this location: `adrs/2026-11-25-spec-skill.md`.
 
 `context-check.mjs` keeps per-session state in `.state/<session>.json` inside its own folder (last tokens,
@@ -54,6 +81,11 @@ Each such hit (window + its reset time, or the local month) fires once across se
 `.state/limits.json`.
 
 `spec-tool.mjs` behaviour the protocol relies on:
+
+- `begin` exits 3 with the resume line when no task can run (done, `GATE`, `BLOCKED`); a `DOING` task stays `DOING`
+  and logs a new `DOING since` line (the start `repeats` counts from).
+- `finish` commits with the message `T<nn> <status>`; with `Repeats: on` in context.md it runs `repeats` first (a
+  missing session id prints `Repeats: skipped (…)` instead of failing).
 
 - `resume` with open tasks but none runnable (all `BLOCKED`, or `Needs` waiting on one) prints
   `no task can run (waits on the user: …)`, never `Spec done`.
@@ -72,8 +104,8 @@ Each such hit (window + its reset time, or the local month) fires once across se
 ## Repeated operations (opt-in)
 
 `/spec --repeats <request>` (or the request in words) writes `Repeats: on («…»)` to context.md Rules. The
-protocol copied into main.md is the same for every spec; its steps 5a and 6 run `spec-tool.mjs repeats T<nn>` only
-when that rule is there.
+main.md protocol is the same for every spec; `finish` runs `spec-tool.mjs repeats T<nn>` only when that rule is
+there.
 
 - `status T<nn> DOING` appends `T<nn> DOING since <ISO>` to log.md (always, also when repeats are off).
 - `repeats T<nn>` takes the newest such line and the session id (`--session`, else `$CLAUDE_CODE_SESSION_ID`). It

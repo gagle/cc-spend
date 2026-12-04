@@ -1,14 +1,15 @@
-// Records 10 s of a pelican page: idle, drag to rotate, wheel to zoom, pedal speed to max.
+// Records 10 s of a pelican page: idle, drag to rotate, wheel to zoom, pedal speed to max (W held: ride).
 // Usage (Playwright is not a cc-spend dependency; install it anywhere, run from there):
 //   cd "$(mktemp -d)" && npm i playwright && node <repo>/benchmarks/pelican/record.mjs <page.html> <out-name>
 // Writes <out-name>.mp4 and <out-name>.gif next to the page (needs Google Chrome and ffmpeg).
 // Frames are screenshots: Playwright's own video adds a grey band in headless Chrome.
+// The page is served over http from its folder: ES modules and fetched shaders do not load from file://.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 const [page, name] = process.argv.slice(2);
 if (!page || !name) throw new Error("usage: record.mjs <page.html> <out-name>");
@@ -17,8 +18,28 @@ const dir = mkdtempSync(path.join(tmpdir(), "pelican-"));
 const size = { width: 960, height: 540 };
 const browser = await chromium.launch({ channel: "chrome" });
 const tab = await (await browser.newContext({ viewport: size })).newPage();
-await tab.goto(pathToFileURL(path.resolve(page)).href, { waitUntil: "networkidle" });
-await tab.waitForTimeout(1000);
+const root = path.dirname(path.resolve(page));
+const types = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".json": "application/json",
+  ".css": "text/css",
+};
+const server = createServer((req, res) => {
+  const file = path.join(root, decodeURIComponent(new URL(req.url, "http://x").pathname));
+  let body;
+  try {
+    body = readFileSync(file.startsWith(root) ? file : "");
+  } catch {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(200, { "content-type": types[path.extname(file)] ?? "text/plain" }).end(body);
+});
+await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+const url = `http://127.0.0.1:${server.address().port}/${path.basename(page)}`;
+await tab.goto(url, { waitUntil: "networkidle" });
+await tab.waitForTimeout(3000);
 
 const start = Date.now();
 let frames = 0;
@@ -43,8 +64,12 @@ for (let i = 0; i < 8; i++) {
   await tab.waitForTimeout(120);
 }
 await at(7);
+await tab.keyboard.down("w"); // games: ride forward for the rest of the clip
 const slider = await tab.evaluate(() => {
-  const range = document.querySelector('input[type="range"]');
+  const ranges = [...document.querySelectorAll('input[type="range"]')];
+  const label = (r) =>
+    `${r.id} ${r.name} ${r.closest("label")?.textContent ?? ""} ${r.previousElementSibling?.textContent ?? ""}`;
+  const range = ranges.find((r) => /pedal|speed|cadence/i.test(label(r))) ?? ranges[0];
   if (!range) return false;
   range.value = range.max || "10";
   range.dispatchEvent(new Event("input", { bubbles: true }));
@@ -53,6 +78,7 @@ const slider = await tab.evaluate(() => {
 });
 await capture;
 await browser.close();
+server.close();
 
 const out = path.join(path.dirname(page), name);
 const input = [

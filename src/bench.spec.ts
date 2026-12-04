@@ -149,6 +149,15 @@ describe("parseBenchArgs", () => {
       );
     }
     expect(run("--label", "a", "--prompt", "x", "--until", "")).toBe("a flag is missing its value");
+    expect(run("--label", "a", "--prompt", "x", "--next-prompt", "r")).toBe(
+      "--next-prompt needs --until",
+    );
+    expect(run("--label", "a", "--prompt", "x", "--until", "t", "--next-prompt", "")).toBe(
+      "a flag is missing its value",
+    );
+    expect(
+      run("--label", "a", "--prompt", "x", "--until", "t", "--next-prompt", "r"),
+    ).toMatchObject({ nextPrompt: "r" });
     expect(run("--label", "a", "--runs", "0")).toMatch(/--runs/);
     expect(run("--label", "a", "--runs", "1.5")).toMatch(/--runs/);
     expect(run("--label", "a", "--warmup", "9")).toMatch(/--warmup/);
@@ -353,6 +362,8 @@ describe("--baseline", () => {
       "other",
       "--until",
       "true",
+      "--next-prompt",
+      "next",
       "--max-steps",
       "2",
       "--runs",
@@ -372,6 +383,7 @@ describe("--baseline", () => {
     expect(withBaseline(all, recipe)).toMatchObject({
       steps: [{ kind: "text", value: "other" }],
       until: "true",
+      nextPrompt: "next",
       maxSteps: 2,
       runs: 1,
       warmup: 2,

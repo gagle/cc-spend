@@ -11,5 +11,5 @@ CHANGELOG.md
 assets/skills/spec/SKILL.md
 # Model output, kept byte for byte as the benchmark made it
 benchmarks/*/bare/
-benchmarks/*/spec/
+benchmarks/*/spec*/
 benchmarks/*/compare.*

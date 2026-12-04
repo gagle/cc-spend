@@ -16,12 +16,24 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const HELP = `spec-tool.mjs [--spec DIR] <command>
 
-  new "goal words"                     create <SPEC_HOME>/<date>-<slug>/ (git init), print its absolute path.
+  new "goal words"                     create <SPEC_HOME>/<date>-<slug>/ (git init) with main.md (protocol),
+                                       context.md, tasks.md, log.md; print its absolute path.
                                        SPEC_HOME defaults to ~/.claude/specs
+  begin                                start a turn: the task to run (DOING first, else first TODO whose Needs
+                                       are closed) → DOING, print its file and newest checkpoint. Exit 3 and
+                                       the resume line when no task can run (done, GATE, BLOCKED)
+  finish T40 DONE "evidence" [--state "text"]
+                                       end a turn: status + Current state + log.md (+ repeats when on) +
+                                       commit, then print the resume line
+  run [--max N] [--claude PATH] [-- claude args]
+                                       run the spec unattended: a fresh «claude -p <resume line> --model <task
+                                       model>» per turn, as a person would after /clear, until done (exit 0),
+                                       waiting on the user (exit 3) or a turn changes nothing (exit 1)
   next ID_LETTER                       next free id: F D Q R V X A U (context.md), T (tasks), P (decisions)
   add SECTION "text" [--id X]          append «- <id> (<date>) text» to a context.md section (Facts, Decisions,
                                        Risks and follow-ups, Open questions, Tried, Avoid, Assumptions, Request);
@@ -118,14 +130,69 @@ export function specHome() {
   return process.env.SPEC_HOME || path.join(homedir(), ".claude", "specs");
 }
 
+// The skill folder, stamped by `cc-spend init` (forward slashes); unstamped in the repo: this file's folder.
+const SKILL_DIR = "__SKILL_DIR__".startsWith("__")
+  ? path.dirname(fileURLToPath(import.meta.url)).replaceAll("\\", "/")
+  : "__SKILL_DIR__";
+
+/** main.md: the protocol every later session follows, written by the tool so the model never copies it. */
+export const mainMd = (goal, dir) => `# Spec: ${goal}
+Created ${today()}. ST = \`node ${SKILL_DIR}/spec-tool.mjs --spec ${dir}\` · CC = \`node ${SKILL_DIR}/context-check.mjs\`
+
+## Files
+tasks.md open tasks (status lives only here + tasks-done.md) · context.md knowledge, ids F D Q R V X A U · tasks/ one frozen file per task · checkpoints/T<nn>.md newest section = resume point · notes/ long research, open by name · decisions/P<nn>-*.md open choices · log.md, tasks-done.md never read
+
+## Protocol (every turn)
+No subagents. One task at a time. Files are telegraphic: fragments, symbols, one fact per line; paths, commands, ids, numbers, quoted words byte-exact.
+1. \`ST begin\`: sets the next task DOING, prints its file + newest checkpoint. Do not read tasks.md or the task file again. Exit 3 → final message = its output.
+2. Checkpoint printed → check its Steps done against real state; \`ST show <ids>\` from its Knowledge line, open notes/ only when the next step needs it. Never re-read what Knowledge already says.
+3. Model check: task Model ≠ session model (opus = medium effort) and $SPEC_AUTO unset → \`ST finish T<nn> TODO "" --state "Waiting on user: run T<nn> on <model>"\`, stop.
+4. Do the task. Missing fact → \`ST show <ids>\` (context.md whole only when no id known). Prefix the Bash command of each step and of each big read/build/test with \`CC; \` (no separate call; the command keeps its exit code). CC status \`checkpoint\` or \`limit:\` → 5a; \`new-session\` fine inside a task; \`compacted\` → re-read Current state + newest checkpoint, go on. Long output → scratch file, read only the needed part. Small Edits. Verify done evidence yourself; none → stay DOING or \`BLOCKED <why>\`.
+5. Learned something a later task needs → \`ST add Facts|Decisions|Tried|Avoid|"Risks and follow-ups" "text"\` before finish.
+5a. Checkpoint (CC status checkpoint/limit): finish/undo the step; commit each repo \`wip(T<nn>): <step>\` (never push). Research only: save findings as ids / notes/T<nn>-<topic>.md first. \`ST checkpoint T<nn> - <<'EOF'\` with lines Steps done:, In progress:, Steps left:, Next command:, Files:, WIP SHAs:, Knowledge: (ids, notes/ files; none allowed). \`ST finish T<nn> DOING "checkpoint <k>: <done>" --state "Paused at T<nn> step <s>, checkpoint checkpoints/T<nn>.md § <k>"\`. \`ST verify T<nn>\` until \`Resume verified\`. \`CC --mark\`. Final: \`Checkpoint <k> verified. /clear, then:\` + resume line.
+6. Done: \`ST finish T<nn> DONE "<evidence: SHA, gate result>" --state "<next, waits, branches/SHAs>"\` (status, Current state, log, commit, resume line).
+7. New work → \`ST task T<nn> "title" --model opus --needs T<a>\` + write its tasks/ file. A task file not TODO is frozen: fix forward (new task, old row \`SUPERSEDED by T<nn>\`).
+8. Open choice → settle it from sources, rules, sensible default: \`ST add Decisions\`. Only when it changes the result/data/gate and nothing settles it: decisions/P<nn>-<slug>.md (Status, Found, Affects, Question, Evidence, Options, Recommendation, Decision) + \`ST add "Open questions" "P<nn> …"\`; a pending task needs it → opus task «Decide P<nn>» status \`GATE decision P<nn>\` in that task's Needs.
+9. Next task same Model, not GATE, CC status ok → step 1. Else stop.
+Gates (merge, publish, deploy, force push, messages to people, production data): only when context.md Rules quotes the user's authorization; else \`GATE <what>\`. MRs: one per repo unless a D id says why; table below; merge in its order.
+Final message: one line per task \`T<nn> <status> <proof>\`, one per wait on the user, MR URL when changed, then the resume line last (finish/resume output, verbatim). No recap.
+
+## Current state
+Updated ${today()}. Planning.
+
+## MRs and merge order
+| Order | Repo | MR | Branch | Tasks | Depends on | State |
+|---|---|---|---|---|---|---|
+`;
+
+const CONTEXT_MD = `# Context
+## Read first
+## Request
+## Repos and state
+## Rules
+## Facts
+## Assumptions
+## Decisions
+## Tried
+## Avoid
+## Risks and follow-ups
+## Open questions
+`;
+const TASKS_HEAD =
+  "# Tasks\n\n| Id | Task | Model | Needs | Status | Evidence | File |\n|---|---|---|---|---|---|---|\n";
+
 export function newSpec(home, words) {
   const slug = slugify(words, 60);
   if (!slug) throw new SpecError("new: give the goal in a few words");
   const base = path.join(path.resolve(home), `${today()}-${slug}`);
   let dir = base;
   for (let n = 2; existsSync(dir); n++) dir = `${base}-${n}`;
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(path.join(dir, "tasks"), { recursive: true });
   if (!git(dir, "init", "-q").ok) throw new SpecError(`git init failed in ${dir}`);
+  writeFileSync(path.join(dir, "main.md"), mainMd(words.trim(), dir));
+  writeFileSync(path.join(dir, "context.md"), CONTEXT_MD);
+  writeFileSync(path.join(dir, "tasks.md"), TASKS_HEAD);
+  writeFileSync(path.join(dir, "log.md"), "# Log (append-only)\n");
   return dir;
 }
 
@@ -404,8 +471,8 @@ export function repeats(spec, tid, { session, project, run = ccSpend } = {}) {
     : "Repeats: none";
 }
 
-export function resume(spec) {
-  const dir = path.resolve(spec);
+/** Open rows of tasks.md and the one to run: DOING first, else the first TODO/GATE whose Needs are closed. */
+function pickTask(dir) {
   const open = rows(path.join(dir, "tasks.md"))
     .filter((l) => /^\| T\d+ \|/.test(l))
     .map(cellsOf);
@@ -414,6 +481,12 @@ export function resume(spec) {
   const pick =
     open.find((r) => r[4].startsWith("DOING")) ??
     open.find((r) => ["TODO", "GATE"].includes(r[4].split(/\s+/)[0]) && ready(r));
+  return { open, pick };
+}
+
+export function resume(spec) {
+  const dir = path.resolve(spec);
+  const { open, pick } = pickTask(dir);
   const main = path.join(dir, "main.md");
   if (!pick && open.length > 0) {
     // Open work, none can run (BLOCKED, or Needs that wait on it): the user must unblock one.
@@ -427,6 +500,79 @@ export function resume(spec) {
   const gate = st.startsWith("GATE") ? ` (waits on the user: ${st})` : "";
   const at = k ? `, checkpoint ${k}` : "";
   return `Follow ${main}: ${tid} ${model}${at}${gate} (${path.join(dir, file)})`;
+}
+
+/** Start of a turn: the task to run goes DOING; its file and newest checkpoint section, in one call. */
+export function begin(spec) {
+  const dir = path.resolve(spec);
+  const { pick } = pickTask(dir);
+  if (!pick || pick[4].startsWith("GATE")) return { code: 3, text: resume(dir) };
+  const [tid, title, model, , , , file] = pick;
+  status(dir, tid, "DOING", pick[4].startsWith("DOING") ? "" : undefined);
+  const cp = path.join(dir, "checkpoints", `${tid}.md`);
+  const sections = existsSync(cp) ? read(cp).split(/^(?=## Checkpoint \d+)/m) : [];
+  const newest = sections.length > 1 ? `\n${sections.at(-1).trim()}\n` : "";
+  const body = existsSync(path.join(dir, file))
+    ? read(path.join(dir, file)).trim()
+    : `(no ${file})`;
+  return {
+    code: 0,
+    text: `${tid} ${model} · ${title} · ${path.join(dir, file)}\n\n${body}\n${newest}`,
+  };
+}
+
+/** End of a turn: status, Current state, log line, repeats (when on), commit; returns the lines to print. */
+export function finish(spec, tid, st, evidence, { stateText, session, run = ccSpend } = {}) {
+  const dir = path.resolve(spec);
+  status(dir, tid, st, evidence);
+  if (stateText) state(dir, stateText);
+  log(dir, `${tid} ${st}${evidence ? ` · ${evidence}` : ""}`);
+  const out = [];
+  const ctx = path.join(dir, "context.md");
+  if (existsSync(ctx) && /^.*Repeats: on/m.test(read(ctx))) {
+    try {
+      out.push(repeats(dir, tid, { session, run }));
+    } catch (error) {
+      out.push(`Repeats: skipped (${error.message})`);
+    }
+  }
+  out.push(commit(dir, `${tid} ${st.split(/\s+/)[0]}`), resume(dir));
+  return out.join("\n");
+}
+
+/** One spawn of claude, stdio shared with the person watching; returns the exit code. */
+const spawnClaude = (claude, args, env) =>
+  spawnSync(claude, args, { stdio: "inherit", env, shell: process.platform === "win32" }).status ??
+  1;
+
+/**
+ * Unattended run: what a person does after each turn (/clear, paste the resume line, on the task's model),
+ * as a fresh `claude -p` session per turn. Stops when done, when the next step waits on the user, or when a
+ * turn leaves the spec folder unchanged (no commit).
+ */
+export function runSpec(
+  spec,
+  { max = 30, claude = "claude", args = [], spawn = spawnClaude, say = console.log } = {},
+) {
+  const dir = path.resolve(spec);
+  const head = () => git(dir, "rev-parse", "HEAD").out;
+  for (let turn = 1; turn <= max; turn++) {
+    const line = resume(dir);
+    if (line.startsWith("Spec done")) return (say(line), 0);
+    if (line.includes("waits on the user") || line.includes("no task can run"))
+      return (say(line), 3);
+    const model = /: T\d+ (\w+)/.exec(line)?.[1] ?? "opus";
+    say(`spec run ${turn}/${max} · ${model} · ${line}`);
+    const before = head();
+    const code = spawn(claude, ["-p", line, "--model", model, ...args], {
+      ...process.env,
+      SPEC_AUTO: "1",
+    });
+    if (code !== 0) return (say(`spec run: claude exited ${code}`), 1);
+    if (head() === before) return (say(`spec run: turn ${turn} changed nothing in ${dir}`), 1);
+  }
+  say(`spec run: stopped after --max ${max} turns · ${resume(dir)}`);
+  return 1;
 }
 
 const isDir = (p) => {
@@ -777,6 +923,78 @@ function selfTest() {
     assert.throws(() => repeats(s, "T05", { run: fake }), /no session id/);
     assert.throws(() => repeats(s, "T55", { session: "x", run: fake }), /no «T55 DOING since»/);
     assert.throws(() => repeats(s, undefined, { session: "x", run: fake }), /give T<nn>/);
+
+    // new writes the skeleton; begin / finish / run drive a turn in one call each.
+    const f = created;
+    for (const file of ["main.md", "context.md", "tasks.md", "log.md"])
+      assert.ok(existsSync(path.join(f, file)), file);
+    assert.ok(read(path.join(f, "main.md")).includes(`spec-tool.mjs --spec ${f}`), "ST alias");
+    assert.ok(read(path.join(f, "main.md")).includes("## Current state"));
+    g(f, "config", "user.email", "t@t");
+    g(f, "config", "user.name", "t");
+    assert.deepEqual(begin(f), {
+      code: 3,
+      text: `Spec done: no open task. Spec: ${path.join(f, "main.md")}`,
+    });
+    task(f, "T01", "Build it", "opus", "-");
+    task(f, "T02", "Ship it", "sonnet", "T01");
+    writeFileSync(path.join(f, "tasks", "T01-build-it.md"), "# T01 Build it\nSteps\n");
+    commit(f, "spec: initial plan");
+    const started = begin(f);
+    assert.equal(started.code, 0);
+    assert.ok(
+      started.text.startsWith(`T01 opus · Build it · ${path.join(f, "tasks", "T01-build-it.md")}`),
+      started.text,
+    );
+    assert.ok(started.text.includes("# T01 Build it\nSteps"), started.text);
+    assert.ok(read(path.join(f, "tasks.md")).includes("| T01 | Build it | opus | - | DOING |"));
+    checkpoint(f, "T01", "Steps done: 1\nKnowledge: none");
+    assert.ok(begin(f).text.includes("## Checkpoint 1"), "begin shows the newest checkpoint");
+    const done = finish(f, "T01", "DONE", "abc1234 gate ok", { stateText: "Next T02" });
+    assert.ok(done.endsWith(`: T02 sonnet (${path.join(f, "tasks", "T02-ship-it.md")})`), done);
+    assert.ok(read(path.join(f, "main.md")).includes(`Updated ${today()}. Next T02`));
+    assert.ok(read(path.join(f, "log.md")).includes("T01 DONE · abc1234 gate ok"));
+    assert.equal(git(f, "status", "--porcelain").out, "", "finish commits");
+    writeFileSync(
+      path.join(f, "context.md"),
+      `${read(path.join(f, "context.md"))}- Repeats: on («x»)\n`,
+    );
+    assert.ok(
+      finish(f, "T02", "TODO", "", { session: undefined }).includes(
+        "Repeats: skipped (repeats: no session id",
+      ),
+    );
+
+    // run: one fresh claude per turn on the task's model; stops when done, waiting, or nothing changed
+    const turns = [];
+    const said = [];
+    const say = (x) => said.push(x);
+    const fakeTurn = (_c, a, env) => {
+      turns.push([a[1], a[3], env.SPEC_AUTO]);
+      finish(f, "T02", "DONE", "shipped");
+      return 0;
+    };
+    assert.equal(runSpec(f, { spawn: fakeTurn, say }), 0);
+    assert.equal(turns.length, 1);
+    assert.ok(
+      turns[0][0].startsWith(`Follow ${path.join(f, "main.md")}: T02 sonnet (`) &&
+        turns[0][1] === "sonnet" &&
+        turns[0][2] === "1",
+      turns[0].join(" | "),
+    );
+    assert.ok(said.at(-1).startsWith("Spec done"));
+    task(f, "T03", "Idle", "opus", "-");
+    commit(f, "T03");
+    assert.equal(runSpec(f, { spawn: () => 0, say }), 1);
+    assert.ok(said.at(-1).includes("changed nothing"), said.at(-1));
+    assert.equal(runSpec(f, { spawn: () => 2, say }), 1);
+    assert.ok(said.at(-1).includes("claude exited 2"));
+    assert.equal(runSpec(f, { spawn: () => (log(f, "x"), commit(f, "x"), 0), say, max: 2 }), 1);
+    assert.ok(said.at(-1).startsWith("spec run: stopped after --max 2 turns"), said.at(-1));
+    status(f, "T03", "GATE deploy", "");
+    assert.equal(runSpec(f, { spawn: () => 0, say }), 3);
+    assert.ok(said.at(-1).includes("waits on the user: GATE deploy"));
+    assert.equal(begin(f).code, 3, "a GATE does not begin");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -798,6 +1016,9 @@ function main(argv) {
       status: { type: "string", default: "TODO" },
       session: { type: "string" },
       project: { type: "string" },
+      state: { type: "string" },
+      max: { type: "string", default: "30" },
+      claude: { type: "string", default: "claude" },
     },
   });
   if (o["self-test"]) return selfTest();
@@ -846,6 +1067,29 @@ function main(argv) {
       return console.log(commit(s, a));
     case "resume":
       return console.log(resume(s));
+    case "begin": {
+      const { code, text } = begin(s);
+      console.log(text);
+      process.exitCode = code;
+      return;
+    }
+    case "finish":
+      need(a, b);
+      return console.log(
+        finish(s, a, b, c ?? "", {
+          stateText: o.state,
+          session: o.session ?? process.env.CLAUDE_CODE_SESSION_ID,
+        }),
+      );
+    case "run": {
+      const dash = argv.indexOf("--");
+      process.exitCode = runSpec(s, {
+        max: Number(o.max),
+        claude: o.claude,
+        args: dash < 0 ? [] : argv.slice(dash + 1),
+      });
+      return;
+    }
     case "verify": {
       need(a);
       const gaps = verify(s, a);

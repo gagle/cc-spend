@@ -1,0 +1,33 @@
+bench pelican-aaa: bare (1 run) → spec (1 run)
+ran: bare on claude 2.1.331, opus-5-5 · spec on claude 2.1.331, opus-5-5
+
+metric (median)      bare      spec         Δ      Δ%
+$ (cc-spend)      $6.5320    $12.14  +$5.6109    +86%
+$ (Claude Code)   $6.5320    $12.14  +$5.6109    +86%
+$ subagents       $0.0000   $0.0000         0
+context sent tok  7549.0k  13683.7k  +6134.6k    +81%
+input tok             106       444      +338   +319%
+output tok         169.5k    261.5k    +92.0k    +54%
+cache read tok    7339.8k  13148.1k  +5808.3k    +79%
+cache write tok    209.1k    535.1k   +326.0k   +156%
+first context       19.8k     23.1k     +3.3k    +17%
+peak context       218.5k    140.2k    −78.2k    −36%
+turns                  76       229      +153   +201%
+tool calls            130       286      +156   +120%
+tool output         19.7k    355.0k   +335.3k  +1705%
+compactions             0         0         0
+wall time         1595.6s   2903.9s  +1308.3s    +82%
+API time          1463.8s   2350.9s   +887.2s    +61%
+
+tool calls  bare  spec     Δ     Δ%
+Bash          30   233  +203  +677%
+Write         59    20   −39   −66%
+Read          33    29    −4   −12%
+Edit           8     4    −4   −50%
+
+$ by skill / MCP     bare     spec         Δ  Δ%
+spec              $0.0000  $0.7878  +$0.7878
+
+changed: prompt · claude args: --model opus --setting-sources project,local --strict-mcp-config --permission-mode bypassPermissions → --model opus --setting-sources project,local --strict-mcp-config --permission-mode bypassPermissions --add-dir /var/folders/_4/jjfzd3bn0s9gg4fhwsccwyfr0000gp/T/tmp.GYXdAV2GbC/spec-skill · ~/.claude/skills
+verdict: not comparable: the prompts differ
+API-equivalent estimate, not a bill.

@@ -62,6 +62,11 @@ const DOC_MAP = {
     "assets/bench/cases.json",
   ],
   "benchmarks/pelican/README.md": ["benchmarks/pelican/run.sh", "benchmarks/pelican/record.mjs"],
+  "benchmarks/pelican-aaa/README.md": [
+    "benchmarks/pelican-aaa/run.sh",
+    "benchmarks/pelican-aaa/prompt.txt",
+    "benchmarks/pelican/record.mjs",
+  ],
   "docs/repeats.md": ["src/repeats.ts", "src/session-report.ts", "src/report.ts"],
   "docs/history-and-feed.md": [
     "src/limits-history.ts",
@@ -139,6 +144,9 @@ const EXEMPT_DOCS = [
   "assets/skills/**/SKILL.md",
   // part of the bench fixture repo the model edits, not a doc of cc-spend
   "assets/bench/fixture/README.md",
+  // model output of a benchmark (the project and spec folder it wrote), kept as it was made
+  "benchmarks/*/bare/**",
+  "benchmarks/*/spec*/**",
 ];
 
 const EXTERNAL_DOCS = ["docs/claude-code-upstream/**"];

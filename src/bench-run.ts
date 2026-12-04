@@ -318,6 +318,17 @@ function runStep(ctx: RunContext, prompt: string, model: string | undefined): Be
   return { sessionId, result: parseResult(out.stdout), metrics: loadMetrics(sessionId) };
 }
 
+/** Stdout of a shell command run in the run's folder with the run's env, trimmed. */
+function shellOut(ctx: RunContext, command: string): string {
+  return spawnSync(command, {
+    cwd: ctx.cwd,
+    env: ctx.env,
+    shell: true,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  }).stdout.trim();
+}
+
 /** Exit code of a shell command run in the run's folder with the run's env. */
 function shellCode(ctx: RunContext, command: string): number {
   return (
@@ -345,7 +356,15 @@ function runOnce(ctx: RunContext, warmup: boolean, name: string): BenchRun {
   let met = until === null;
   for (;;) {
     const at = Math.min(steps.length, ctx.prompts.length - 1);
-    const step = runStep(ctx, ctx.prompts[at] as string, ctx.args.steps[at]?.model);
+    // --next-prompt: a repeated step gets what the last one left (a /spec resume line), as a person would paste
+    const next = ctx.args.nextPrompt;
+    const prompt =
+      next !== undefined && steps.length >= ctx.prompts.length ? shellOut(ctx, next) : "";
+    const step = runStep(
+      ctx,
+      prompt === "" ? (ctx.prompts[at] as string) : prompt,
+      ctx.args.steps[at]?.model,
+    );
     steps.push(step);
     if (multi) ctx.log(`  ${name} step ${String(steps.length)} · ${facts(step)}`);
     if (runProblem(step.result, step.metrics, null) !== null) break;
@@ -413,6 +432,7 @@ function prepareBench(args: BenchRunArgs, cwd: string, log: (line: string) => vo
     prompt: sha(
       prompts.join("\u0000") +
         (args.until === null ? "" : `\u0000until:${args.until}`) +
+        (args.nextPrompt === undefined ? "" : `\u0000next:${args.nextPrompt}`) +
         args.steps
           .map((step, i) =>
             step.model === undefined ? "" : `\u0000model ${String(i)}:${step.model}`,

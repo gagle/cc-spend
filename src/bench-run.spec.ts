@@ -352,6 +352,22 @@ describe("runBench with steps", () => {
     expect(log.at(-2)).toMatch(/run 1\/1 · \$0\.\d{4} · \? · dropped: no result JSON on stdout$/);
   });
 
+  it("--next-prompt: a repeated step's prompt is the command's stdout (empty stdout: the last prompt)", async () => {
+    const { runBench, listLabels } = await fresh();
+    const one = { warmup: 0, runs: 1, steps: [{ kind: "text", value: "plan" }] } as const;
+    const until = 'test "$(cat made-by-run.txt)" = xxx';
+    const nextPrompt =
+      'test "$(cat made-by-run.txt)" = x && echo "Follow /s/main.md: T01 opus"; true';
+    expect(runBench(args({ ...one, until, nextPrompt }), repo, () => undefined)).toBe(0);
+    expect(calls().map((call) => call.prompt)).toEqual([
+      "plan",
+      "Follow /s/main.md: T01 opus",
+      "plan",
+    ]);
+    const [saved] = listLabels("spec");
+    expect(saved?.recipe?.nextPrompt).toBe(nextPrompt);
+  });
+
   it("a label saved before multi-step runs still loads and compares", async () => {
     const { runBench, compareBench, benchDir, listLabels } = await fresh();
     mkdirSync(benchDir("spec"), { recursive: true });

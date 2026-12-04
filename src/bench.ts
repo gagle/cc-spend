@@ -20,6 +20,7 @@ export interface BenchRunArgs {
   readonly steps: ReadonlyArray<BenchStep>; // in the order given; each one a new session
   readonly until: string | null; // repeat the last step while this command exits ≠ 0
   readonly maxSteps: number; // steps per run at most, with --until
+  readonly nextPrompt?: string; // with --until: each repeated step's prompt is this command's stdout
   readonly runs: number;
   readonly warmup: number;
   readonly model: string | null;
@@ -39,6 +40,7 @@ export interface BenchRecipe {
   readonly stepModels?: ReadonlyArray<string | null>; // only when a step has its own model
   readonly until: string | null;
   readonly maxSteps: number;
+  readonly nextPrompt?: string;
   readonly runs: number;
   readonly warmup: number;
   readonly model: string | null;
@@ -200,6 +202,7 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
   const steps: Array<BenchStep> = [];
   let until: string | null = null;
   let maxSteps: number | null = null;
+  let nextPrompt: string | null = null;
   let runs = 3;
   let warmup = 1;
   let model: string | null = null;
@@ -229,6 +232,7 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
       if (step === "") return `${arg} needs a value`;
       steps.push({ kind: arg === "--prompt" ? "text" : "file", value: step });
     } else if (arg === "--until") until = value();
+    else if (arg === "--next-prompt") nextPrompt = value();
     else if (arg === "--model") model = value();
     else if (arg === "--check") check = value();
     else if (arg === "--claude") claude = value();
@@ -266,7 +270,8 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
     return "bench run needs --prompt <text> or --prompt-file <path> (repeat for steps), or --baseline <label>";
   }
   if (maxSteps !== null && until === null) return "--max-steps needs --until";
-  if (model === "" || check === "" || claude === "" || until === "") {
+  if (nextPrompt !== null && until === null) return "--next-prompt needs --until";
+  if (model === "" || check === "" || claude === "" || until === "" || nextPrompt === "") {
     return "a flag is missing its value";
   }
   return {
@@ -276,6 +281,7 @@ export function parseBenchArgs(argv: ReadonlyArray<string>): BenchArgs | string 
     steps,
     until,
     maxSteps: maxSteps ?? 10,
+    ...(nextPrompt === null ? {} : { nextPrompt }),
     runs,
     warmup,
     model,
@@ -299,6 +305,7 @@ export function recipeOf(args: BenchRunArgs, prompts: ReadonlyArray<string>): Be
     ...(stepModels.some((m) => m !== null) ? { stepModels } : {}),
     until,
     maxSteps,
+    ...(args.nextPrompt === undefined ? {} : { nextPrompt: args.nextPrompt }),
     runs,
     warmup,
     model,
@@ -309,6 +316,9 @@ export function recipeOf(args: BenchRunArgs, prompts: ReadonlyArray<string>): Be
     claudeArgs,
   };
 }
+
+const nextOf = (next: string | undefined): { nextPrompt?: string } =>
+  next === undefined ? {} : { nextPrompt: next };
 
 /**
  * `--baseline`: the baseline's recipe, with every flag typed on this command line on top. `--env`
@@ -328,6 +338,7 @@ export function withBaseline(args: BenchRunArgs, recipe: BenchRecipe): BenchRunA
           }),
     until: typed("--until") ? args.until : recipe.until,
     maxSteps: typed("--max-steps") ? args.maxSteps : recipe.maxSteps,
+    ...nextOf(typed("--next-prompt") ? args.nextPrompt : recipe.nextPrompt),
     runs: typed("--runs") ? args.runs : recipe.runs,
     warmup: typed("--warmup") ? args.warmup : recipe.warmup,
     model: typed("--model") ? args.model : recipe.model,

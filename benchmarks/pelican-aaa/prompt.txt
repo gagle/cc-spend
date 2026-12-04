@@ -1,0 +1,32 @@
+Build an AAA-quality interactive 3D browser game scene of a pelican riding a bicycle with Three.js.
+
+Project: no build step. `index.html` loads Three.js (and its addons) from a CDN with an import map, and the code is
+ES modules under `src/` (one module per system: renderer, world, pelican, bicycle, controls, audio, HUD, post-processing,
+quality settings). GLSL shaders live in their own files under `src/shaders/`. It runs from any static file server
+(`python3 -m http.server`).
+
+Scene and art:
+
+- High-poly procedural pelican: sculpted body, long beak with a throat pouch, wings with instanced feathers, eyes,
+  articulated legs that pedal with inverse kinematics; the head bobs and the wings balance in turns.
+- Detailed bicycle: tube frame, two wheels with at least 32 spokes each, tyres, crankset, chain, pedals, handlebar
+  that steers; wheel, crank and chain motion synced to the speed.
+- World: procedural terrain with a winding road the bike follows, a lake, trees with level of detail, at least 50,000
+  wind-animated grass blades (instanced, custom shader), dust particles from the wheels, falling leaves.
+- Custom shaders: water with reflections and waves, grass wind, procedural sky with a day-night cycle (sun, moon,
+  stars), fresnel rim light on the pelican.
+- Lighting and rendering: PBR materials, soft shadows (cascaded or high-resolution shadow maps), fog, tone mapping;
+  post-processing with bloom, SSAO, depth of field and anti-aliasing.
+
+Play:
+
+- Keyboard: W/S speed, A/D steer, C toggles the chase camera and a free orbit camera (mouse to rotate, wheel to zoom).
+- On-screen controls: pedaling speed slider, time-of-day slider, quality preset (low, medium, high: shadow map size,
+  grass count, post-processing on/off), mute.
+- HUD: speed, distance, FPS.
+- Audio: WebAudio procedural wind and chain sounds.
+- Target 60 fps on the medium preset.
+
+Deliver also a `README.md` (controls, architecture, one line per module) and a smoke test that `node --test` runs with
+no install: every module and shader file the code imports exists, every shader has a `void main`, and `index.html`
+loads `src/main.js`.

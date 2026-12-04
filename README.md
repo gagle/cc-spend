@@ -171,6 +171,20 @@ No user CLAUDE.md, settings, hooks, MCP servers or skills; the spec arm adds onl
 Both pages have the three asked controls. Per-run numbers, the pages, the
 videos and the script to reproduce: [benchmarks/pelican](benchmarks/pelican/README.md).
 
+**The big version** asks for a multi-module game (custom shaders, shadows,
+post-processing, 50,000 grass blades, IK pedaling, audio, HUD): too much for one
+200k context. `/spec` ran all 8 of its tasks with no person in the loop, each
+fresh session sent the last resume line. One run each:
+
+| bare: $6.53, 1596s, 1 session, peak 218.5k                                                                                                | `/spec`: $12.14, 2904s, 8 sessions, peak 140.2k                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| ![bare Claude Code: AAA pelican on a bicycle](https://raw.githubusercontent.com/gagle/cc-spend/main/benchmarks/pelican-aaa/bare/bare.gif) | ![Claude Code with /spec: AAA pelican on a bicycle](https://raw.githubusercontent.com/gagle/cc-spend/main/benchmarks/pelican-aaa/spec/spec.gif) |
+
+`/spec` kept each session under the 167k auto-compact point of a 200k window,
+but cost 1.9× more: more sessions, more turns, and each task checked its own
+result in a headless browser. The real spec folder it wrote, per-session numbers
+and both projects: [benchmarks/pelican-aaa](benchmarks/pelican-aaa/README.md).
+
 ### How it was tested
 
 **The plan.** Take one cost tip from the Claude Code docs. Run the same task
@@ -183,6 +197,7 @@ twice: arm A without the tip, arm B with it. Change nothing else. Run each arm
 | `/spec`         | add `report --by weekday`: code, specs, docs (5 files) | one direct prompt    | `/spec` plan, then a session per task | 3 + 3      |
 | `/spec` by size | 5 graded tasks on a to-do CLI fixture (c1-c5)          | one direct prompt    | `/spec` plan, then a session per task | 2 + 2 each |
 | Pelican         | the Three.js prompt above, empty repo, no user config  | bare Claude Code     | bare + `/spec` only                   | 2 + 2      |
+| Pelican AAA     | a multi-module Three.js game, empty repo, no config    | bare Claude Code     | bare + `/spec`, unattended            | 1 + 1      |
 | CLAUDE.md       | "Which function decides the 5h percentage…"            | CLAUDE.md 4590 bytes | CLAUDE.md 2313 bytes                  | 3 + 3      |
 
 **What was checked on every run.** A run is counted only when all of these are true:

@@ -34,7 +34,8 @@ Operations:
   bench run <name>  Run one prompt headless (claude -p) under a label and keep every metric: $, tokens,
                     context, tools, skills, time. --label <l> --prompt <text> | --prompt-file <path>
                     (repeat for steps: each a new session in the same folder, summed), --until "<cmd>"
-                    (repeat the last step until it passes), --max-steps <N> (10), --runs <N> (3),
+                    (repeat the last step until it passes), --next-prompt "<cmd>" (a repeated step's
+                    prompt is its stdout, e.g. a /spec resume line), --max-steps <N> (10), --runs <N> (3),
                     --warmup <N> (1), --model <m>, --budget <$> (2 per step), --check "<cmd>" (must
                     pass), --env NAME=value, --claude <path>, --in-place, -- <claude args>.
                     --baseline <label>: repeat that label's prompt and flags (flags typed here win),

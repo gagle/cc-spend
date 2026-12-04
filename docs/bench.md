@@ -7,7 +7,7 @@ anything a run reads: a skill, CLAUDE.md, rules, settings, hooks, MCP servers, e
 Code: `src/bench.ts` (pure: args, metrics, comparison, render), `src/bench-run.ts` (git, spawn, files).
 
 ```
-bench run <name> --label <l> (--prompt <text> | --prompt-file <path>)…  [--until "<cmd>" [--max-steps <n>]]
+bench run <name> --label <l> (--prompt <text> | --prompt-file <path>)…  [--until "<cmd>" [--max-steps <n>] [--next-prompt "<cmd>"]]
   │
   ├─ snapshot: one commit of the whole working copy (tracked edits + untracked, ignored left out),
   │            built in a throwaway index; the user's index, branch and files are not touched
@@ -16,7 +16,8 @@ bench run <name> --label <l> (--prompt <text> | --prompt-file <path>)…  [--unt
   ├─ per run (warm-ups first): reset the bench worktree to the snapshot, empty the scratch folder
   │     ├─ per step: claude -p --output-format json --session-id <uuid> --max-budget-usd <budget> [args]
   │     │     prompt on stdin; result JSON from stdout; transcript by session id
-  │     ├─ --until "<cmd>" ≠ 0 → the last step again (up to --max-steps)
+  │     ├─ --until "<cmd>" ≠ 0 → the last step again (up to --max-steps); with --next-prompt its
+  │     │     prompt is that command's stdout (a /spec resume line), empty stdout → the last prompt
   │     └─ steps summed into the run (sumSteps)
   ├─ --check "<cmd>" in the same folder after the last step
   └─ ~/.config/cc-spend/bench/<name>/<label>.json   (a later run of the label replaces it)
@@ -44,7 +45,10 @@ bench compare <name> [<a> <b>]   (no labels: oldest label → newest)
   runs in the run's folder after the given steps and repeats the last step while it exits ≠ 0, up to
   `--max-steps` steps in all (1 to 50, default 10, only with `--until`). More given steps than
   `--max-steps`: all run, `--until` is checked once. A step that does not succeed ends the run; a run
-  whose `--until` never passed does not count (`until not met after <n> steps`).
+  whose `--until` never passed does not count (`until not met after <n> steps`). `--next-prompt "<cmd>"`
+  (only with `--until`): each step after the given ones gets the command's trimmed stdout as its prompt,
+  so a `/spec` run sends each fresh session the resume line the last one printed, as a person would; it
+  is part of the prompt hash and the recipe.
 - **Scratch** (`CC_SPEND_BENCH_SCRATCH`): `~/.config/cc-spend/bench/<name>/scratch`, emptied before each
   run, outside the worktree, for files a run makes but must not leave in the repo (e.g. a nested git
   repository that `clean -fdx` skips). `--env` wins over it.
@@ -80,7 +84,7 @@ cc-spend bench run my-task --label try1 --baseline base   # same prompt and flag
 ```
 
 - Every label saves its **recipe** (`BenchRecipe`, `recipeOf`): the prompt texts (files already read),
-  `--until`, `--max-steps`, `--runs`, `--warmup`, `--model`, `--budget`, `--check`, `--env`, `--in-place`,
+  `--until`, `--max-steps`, `--next-prompt`, `--runs`, `--warmup`, `--model`, `--budget`, `--check`, `--env`, `--in-place`,
   the claude args. `--claude` is not kept (a path on one machine).
 - `withBaseline`: a flag typed on the `--baseline` command line wins; `--env` adds to the baseline's env;
   claude args after `--` replace the baseline's. A `--prompt` typed here replaces the steps, so the
@@ -230,6 +234,8 @@ Not tested yet: `/spec` on work too large for one session (where it is meant to 
 
 **Pelican test** (open-ended prompt, empty repo, no user config, bare vs bare + `/spec` only): plan, arms,
 per-run numbers, pages and videos in `benchmarks/pelican/README.md`; `benchmarks/pelican/run.sh` reruns it.
+**AAA pelican test** (a multi-module game too big for one 200k context; the `/spec` arm runs unattended with
+`--next-prompt`): `benchmarks/pelican-aaa/README.md`, with the spec folder the run wrote; `benchmarks/pelican-aaa/run.sh`.
 
 ### Reproduce
 
