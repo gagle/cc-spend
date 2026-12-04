@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.1](https://github.com/gagle/cc-spend/compare/v0.2.0...v0.2.1) (2026-12-04)
+
+
+### Features
+
+* **bench:** --baseline repeats a saved label's recipe, compares, exit 1 when it costs more ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **bench:** Claude Code version, models and wall time in reports; refuse a label saved with another setup ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **bench:** measure a change before keeping it: `bench run` and `bench compare` ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **bench:** multi-step runs: ordered prompts, --until, --next-prompt, a per-run scratch dir ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **bench:** suite of graded tasks on a shipped fixture repo, curve by task size ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **cli:** strict flags, more report periods, per-model weekly limits ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **init:** drop the 1h prompt cache question ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **live:** --json prints the advisor's data per session, --session filter ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **record:** --month shows habits month by month ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **repeats:** repeated tool calls and call sequences as script proposals, attributed to the repo they act on ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+
+
+### Bug Fixes
+
+* **bench:** name the terminal reason of a run that ended with an error ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **insights:** R1 needs CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+* **statusline:** within one limit window the higher % wins ([d42d46a](https://github.com/gagle/cc-spend/commit/d42d46a3862a68d537dad61620133b940be39fc6))
+
 ## [0.2.0](https://github.com/gagle/cc-spend/compare/v0.1.0...v0.2.0) (2026-11-17)
 
 
