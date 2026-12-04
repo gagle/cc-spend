@@ -10,6 +10,3 @@ CHANGELOG.md
 # The model reads it: table padding would cost tokens on every /spec
 assets/skills/spec/SKILL.md
 # Model output, kept byte for byte as the benchmark made it
-benchmarks/*/bare/
-benchmarks/*/spec*/
-benchmarks/*/compare.*

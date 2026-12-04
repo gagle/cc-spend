@@ -21,8 +21,6 @@ Types live in `src/interfaces/config.interface.ts` and
   previous-statusline.json               what install replaced; read by uninstall
   statusline.json                        { rows: PartId[][] } — written by `settings`, read by every render
 ~/.claude/statusline.mjs                 the managed shim (from assets/statusline.mjs)
-~/.claude/skills/spec/                   /spec skill: SKILL.md, spec-tool.mjs, context-check.mjs (from assets/skills/spec/), .state/
-~/.claude/specs/<date>-<slug>/           spec folders (SPEC_HOME overrides; user data, uninstall keeps them)
 ~/.claude/settings.json                  statusLine { type, command, refreshInterval 30 }, hooks.UserPromptSubmit gate, hooks.PreModelSwitch cost, subagentStatusLine
 ```
 
@@ -152,11 +150,10 @@ when stale), `cache` (a `CacheForecast`), `hasSpendCap`, `planType`.
 
 ## Managed-file markers
 
-| Marker                                                   | Meaning                                                                                                       |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `// cc-spend:managed v<8-hex>`                           | full managed shim; the hash covers the template **and** the stamped entry URL, so a moved package re-installs |
-| `// cc-spend:capture v1`                                 | capture-only line injected into a foreign script                                                              |
-| `cc-spend:managed v<8-hex>` in `~/.claude/skills/spec/*` | the /spec skill; one hash over the three stamped files (`docs/spec-skill.md`)                                 |
+| Marker                         | Meaning                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `// cc-spend:managed v<8-hex>` | full managed shim; the hash covers the template **and** the stamped entry URL, so a moved package re-installs |
+| `// cc-spend:capture v1`       | capture-only line injected into a foreign script                                                              |
 
 Never hand-edit `~/.claude/statusline.mjs`; edit `assets/statusline.mjs` and
 re-run `cc-spend statusline`.

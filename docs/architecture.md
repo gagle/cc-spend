@@ -121,8 +121,7 @@ resolveOAuthAccessToken (env → macOS Keychain → ~/.claude/.credentials.json)
   -> advanceRecord (only when the pass left nothing behind) -> feed.json ; remove refresh.lock
 ```
 
-**`init`:** statusline install prompt → `/spec` skill prompt (`src/skill-install.ts`,
-see `docs/spec-skill.md`) → (Team/Enterprise) offer Mon–Fri for
+**`init`:** statusline install prompt → (Team/Enterprise) offer Mon–Fri for
 this and next month → open the calendar on a TTY. Pro/Max stop after the
 statusline.
 

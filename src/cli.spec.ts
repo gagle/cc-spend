@@ -13,7 +13,6 @@ import type { RecordsFile } from "./record.js";
 import type * as RecordStoreModule from "./record-store.js";
 import type * as RepeatsModule from "./repeats.js";
 import type * as ReportModule from "./report.js";
-import type * as SkillInstallModule from "./skill-install.js";
 import type * as SharedModule from "./statusline-shared.js";
 
 let fakeHome: string;
@@ -122,14 +121,6 @@ vi.mock("./statusline-install.js", () => ({
   uninstallStatusline: () => uninstallStatuslineMock() as unknown,
 }));
 
-const installSpecSkillMock = vi.fn();
-const uninstallSpecSkillMock = vi.fn(() => false);
-vi.mock("./skill-install.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof SkillInstallModule>()),
-  installSpecSkill: (...args: Array<unknown>) => installSpecSkillMock(...args) as unknown,
-  uninstallSpecSkill: () => uninstallSpecSkillMock(),
-}));
-
 const installCaptureOnlyMock = vi.fn().mockResolvedValue({ installed: true, backupPath: null });
 vi.mock("./statusline-capture-install.js", () => ({
   installCaptureOnly: () => installCaptureOnlyMock() as unknown,
@@ -190,13 +181,6 @@ beforeEach(() => {
   });
   accountMock.mockReturnValue(ENTERPRISE);
   installStatuslineMock.mockResolvedValue(INSTALLED);
-  installSpecSkillMock.mockResolvedValue({
-    installed: true,
-    fromVersion: null,
-    toVersion: "abcd1234",
-    backups: [],
-  });
-  uninstallSpecSkillMock.mockReturnValue(false);
   confirmAnswers.length = 0;
   runCalendarTuiMock.mockResolvedValue(0);
   installCaptureOnlyMock.mockResolvedValue({ installed: true, backupPath: null });
@@ -279,20 +263,8 @@ describe("statusline / uninstall", () => {
     );
   });
 
-  it("statusline installs and reports, and updates a managed /spec skill without a prompt", async () => {
+  it("statusline installs and reports", async () => {
     const { runCli } = await fresh();
-    expect(await runCli(["statusline"])).toBe(0);
-    expect(logs).toContain("Installed (vabcd1234).");
-    expect(logs).toContain("Installed the /spec skill (vabcd1234).");
-    const confirm = installSpecSkillMock.mock.calls[0]?.[0] as () => Promise<boolean>;
-    expect(await confirm()).toBe(false); // a missing or foreign skill is never installed here
-    installSpecSkillMock.mockResolvedValueOnce({
-      installed: false,
-      fromVersion: null,
-      toVersion: null,
-      backups: [],
-    });
-    logs.length = 0;
     expect(await runCli(["statusline"])).toBe(0);
     expect(logs).toEqual(["Installed (vabcd1234)."]);
   });
@@ -325,16 +297,11 @@ describe("statusline / uninstall", () => {
     uninstallStatuslineMock.mockReturnValueOnce({ removed: true, restoredFrom: null });
     await runCli(["uninstall"]);
     uninstallStatuslineMock.mockReturnValueOnce({ removed: false, restoredFrom: null });
-    uninstallSpecSkillMock.mockReturnValueOnce(true);
     await runCli(["uninstall"]);
     expect(logs).toEqual([
       "Removed the managed statusline. Restored statusLine from /x.bak.",
       "Removed the managed statusline. Removed statusLine from settings.json.",
       "Nothing to remove — the managed statusline is not installed.",
-      // SPEC_SKILL_DIR is fixed when the module first loads (an earlier test's HOME): match its shape.
-      expect.stringMatching(
-        /^Removed the \/spec skill from .+[\\/]\.claude[\\/]skills[\\/]spec\.$/,
-      ),
     ]);
   });
 });
@@ -642,10 +609,9 @@ describe("calendar", () => {
 describe("init", () => {
   it("enterprise on a TTY: statusline, Mon–Fri for this and next month, then the calendar", async () => {
     setTty(true);
-    confirmAnswers.push(true, true, true);
+    confirmAnswers.push(true, true);
     const { runCli } = await fresh();
     expect(await runCli(["init"])).toBe(0);
-    expect(logs).toContain("Installed the /spec skill (vabcd1234).");
     expect(installStatuslineMock).toHaveBeenCalled();
     const config = JSON.parse(readFileSync(configFile(), "utf8")) as {
       laboralDays: Record<string, Record<string, Array<number>>>;
@@ -658,21 +624,18 @@ describe("init", () => {
   });
 
   it("the installers' own confirms are pre-answered (init already asked)", async () => {
-    confirmAnswers.push(true, true, false);
+    confirmAnswers.push(true, false);
     const { runCli } = await fresh();
     await runCli(["init"]);
     const confirm = installStatuslineMock.mock.calls[0]?.[0] as () => Promise<boolean>;
     expect(await confirm()).toBe(true);
-    const skillConfirm = installSpecSkillMock.mock.calls[0]?.[0] as () => Promise<boolean>;
-    expect(await skillConfirm()).toBe(true);
   });
 
   it("declining the statusline installs capture-only; declining days saves nothing; no TTY → no UI", async () => {
-    confirmAnswers.push(false, false, false);
+    confirmAnswers.push(false, false);
     const { runCli } = await fresh();
     await runCli(["init"]);
     expect(installCaptureOnlyMock).toHaveBeenCalled();
-    expect(installSpecSkillMock).not.toHaveBeenCalled();
     expect(JSON.parse(readFileSync(configFile(), "utf8"))).toMatchObject({ laboralDays: {} });
     expect(runCalendarTuiMock).not.toHaveBeenCalled();
   });
@@ -683,7 +646,7 @@ describe("init", () => {
       configFile(),
       JSON.stringify({ monthlyCap: 9, laboralDays: { "2026": { "10": [1], "11": [2] } } }),
     );
-    confirmAnswers.push(true, true, true);
+    confirmAnswers.push(true, true);
     const { runCli } = await fresh();
     await runCli(["init"]);
     expect(confirmAnswers).toEqual([true]); // weekday answer never consumed
@@ -691,7 +654,7 @@ describe("init", () => {
 
   it("December rolls the second month into January", async () => {
     vi.setSystemTime(new Date("2026-12-15T10:00:00.000Z"));
-    confirmAnswers.push(true, true, true);
+    confirmAnswers.push(true, true);
     const { runCli } = await fresh();
     await runCli(["init"]);
     const config = JSON.parse(readFileSync(configFile(), "utf8")) as {
@@ -711,7 +674,7 @@ describe("init", () => {
   it("no login: unknown plan message, default account, no UI", async () => {
     accountMock.mockReturnValue(null);
     setTty(true);
-    confirmAnswers.push(true, true, false);
+    confirmAnswers.push(true, false);
     const { runCli } = await fresh();
     await runCli(["init"]);
     expect(logs[0]).toBe("Account: default (no OAuth account)");

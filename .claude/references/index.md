@@ -7,6 +7,5 @@
 - [Use cases](../../docs/use-cases.md) — operations, calendar keys, statusline segments
 - [Performance](../../docs/performance.md) — measured timings, hot-path rules
 - [Repeats](../../docs/repeats.md) — repeated tool calls → script candidates
-- [/spec skill](../../docs/spec-skill.md) — shipped skill, install/update hash, spec folders
 - [Testing & verification](../../docs/testing-and-verification.md) — coverage, commands, docs gate, CI
 - [ADRs](../../adrs/README.md) — decisions and the manual test plan

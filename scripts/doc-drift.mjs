@@ -33,7 +33,6 @@ const DOC_MAP = {
     "bin/**",
   ],
   "docs/calculations.md": ["src/calc.ts", "src/clock.ts"],
-  "docs/spec-skill.md": ["src/skill-install.ts", "assets/skills/**", "src/cli.ts"],
   "docs/coach.md": [
     "src/rules.ts",
     "src/insights.ts",
@@ -60,17 +59,6 @@ const DOC_MAP = {
     "src/bench-run.ts",
     "src/bench-curve.ts",
     "assets/bench/cases.json",
-  ],
-  "benchmarks/pelican/README.md": ["benchmarks/pelican/run.sh", "benchmarks/pelican/record.mjs"],
-  "benchmarks/store/README.md": [
-    "benchmarks/store/run.sh",
-    "benchmarks/store/prompt.txt",
-    "benchmarks/store/claude-effort.sh",
-  ],
-  "benchmarks/pelican-aaa/README.md": [
-    "benchmarks/pelican-aaa/run.sh",
-    "benchmarks/pelican-aaa/prompt.txt",
-    "benchmarks/pelican/record.mjs",
   ],
   "docs/repeats.md": ["src/repeats.ts", "src/session-report.ts", "src/report.ts"],
   "docs/history-and-feed.md": [
@@ -149,9 +137,6 @@ const EXEMPT_DOCS = [
   "assets/skills/**/SKILL.md",
   // part of the bench fixture repo the model edits, not a doc of cc-spend
   "assets/bench/fixture/README.md",
-  // model output of a benchmark (the project and spec folder it wrote), kept as it was made
-  "benchmarks/*/bare/**",
-  "benchmarks/*/spec*/**",
 ];
 
 const EXTERNAL_DOCS = ["docs/claude-code-upstream/**"];

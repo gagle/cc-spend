@@ -18,7 +18,6 @@ import path from "node:path";
 
 import {
   BENCH_SCHEMA,
-  type BenchArm,
   type BenchCompareArgs,
   type BenchCurveArgs,
   type BenchLabel,
@@ -356,7 +355,7 @@ function runOnce(ctx: RunContext, warmup: boolean, name: string): BenchRun {
   let met = until === null;
   for (;;) {
     const at = Math.min(steps.length, ctx.prompts.length - 1);
-    // --next-prompt: a repeated step gets what the last one left (a /spec resume line), as a person would paste
+    // --next-prompt: a repeated step gets what the last one left (a resume line), as a person would paste
     const next = ctx.args.nextPrompt;
     const prompt =
       next !== undefined && steps.length >= ctx.prompts.length ? shellOut(ctx, next) : "";
@@ -526,41 +525,25 @@ function makeFixture(source: string, dest: string): void {
   git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", "fixture"], dest, env);
 }
 
-/** The `bench run` args of one case in one arm. The /spec arm plans, then runs tasks until the spec is done. */
-export function suiteRunArgs(
-  suite: BenchSuiteArgs,
-  c: SuiteCase,
-  arm: BenchArm,
-  assets: string,
-  specTool: string,
-): BenchRunArgs {
-  const name = `${suite.name}.${c.id}`;
-  const scratch = path.join(benchDir(name), "scratch");
-  const spec = arm === "spec";
+/** The suite's label suffix: each case is prompted directly (`<label>.direct`). */
+const ARM = "direct";
+
+/** The `bench run` args of one case. */
+export function suiteRunArgs(suite: BenchSuiteArgs, c: SuiteCase, assets: string): BenchRunArgs {
   return {
     kind: "run",
-    name,
-    label: `${suite.label}.${arm}`,
-    steps: spec
-      ? [
-          { kind: "text", value: `/spec ${c.prompt}`, model: suite.planModel },
-          {
-            kind: "text",
-            value: `Follow the main.md of the only spec folder under ${scratch}: run the next task on this session model (benchmark: no model switch), then stop.`,
-          },
-        ]
-      : [{ kind: "text", value: c.prompt }],
-    until: spec
-      ? `node ${JSON.stringify(specTool)} --spec "$(ls -d "$CC_SPEND_BENCH_SCRATCH"/*/ | head -1)" resume | grep -q "^Spec done"`
-      : null,
-    maxSteps: suite.maxSteps,
+    name: `${suite.name}.${c.id}`,
+    label: `${suite.label}.${ARM}`,
+    steps: [{ kind: "text", value: c.prompt }],
+    until: null,
+    maxSteps: 1,
     runs: suite.runs,
     warmup: 0,
     model: suite.model,
     budget: suite.budget,
     check: `node --test && node ${JSON.stringify(path.join(assets, "checks", c.check))}`,
     claude: suite.claude,
-    env: spec ? { SPEC_HOME: scratch, ...suite.env } : suite.env,
+    env: suite.env,
     inPlace: false,
     claudeArgs: suite.claudeArgs,
     baseline: null,
@@ -594,15 +577,11 @@ export function runSuite(
     );
   }
   const cases = args.cases.length === 0 ? all : all.filter((c) => args.cases.includes(c.id));
-  const specTool = path.join(homedir(), ".claude", "skills", "spec", "spec-tool.mjs");
-  if (args.arms.includes("spec") && !existsSync(specTool)) {
-    throw new Error(`the /spec arm needs the /spec skill (${specTool}): run cc-spend init`);
-  }
   const fixture = path.join(benchDir(args.name), "fixture");
   makeFixture(path.join(assets, "fixture"), fixture);
   const jobs = cases.flatMap((c) =>
-    args.arms.map((arm) => {
-      const p = prepareBench(suiteRunArgs(args, c, arm, assets, specTool), fixture, log);
+    [ARM].map((arm) => {
+      const p = prepareBench(suiteRunArgs(args, c, assets), fixture, log);
       const kept = listLabels(p.args.name).find((label) => label.label === p.args.label);
       if (kept !== undefined) {
         const changed = [
@@ -618,13 +597,9 @@ export function runSuite(
       return { c, arm, p, runs: [...(kept?.runs ?? [])] };
     }),
   );
-  const steps = (arm: BenchArm): number => (arm === "spec" ? args.maxSteps : 1);
-  const todo = jobs.reduce(
-    (sum, job) => sum + Math.max(0, args.runs - counted(job.runs)) * steps(job.arm),
-    0,
-  );
+  const todo = jobs.reduce((sum, job) => sum + Math.max(0, args.runs - counted(job.runs)), 0);
   log(
-    `bench suite ${args.name} · ${args.label}: ${String(cases.length)} case(s) × ${args.arms.join(" + ")} × ${String(args.runs)} run(s), model ${args.model}, up to ${usd4(todo * args.budget)} (--budget ${usd4(args.budget)} each step)`,
+    `bench suite ${args.name} · ${args.label}: ${String(cases.length)} case(s) × ${String(args.runs)} run(s), model ${args.model}, up to ${usd4(todo * args.budget)} (--budget ${usd4(args.budget)} each step)`,
   );
   for (let round = 0; round < args.runs; round++) {
     for (const job of jobs) {

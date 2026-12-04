@@ -10,7 +10,7 @@ const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export interface BenchStep {
   readonly kind: "text" | "file";
   readonly value: string;
-  readonly model?: string; // this step's --model instead of the run's (the /spec arm plans on opus)
+  readonly model?: string; // this step's --model instead of the run's
 }
 
 export interface BenchRunArgs {
@@ -59,21 +59,16 @@ export interface BenchCompareArgs {
   readonly json: boolean;
 }
 
-export type BenchArm = "direct" | "spec";
-
-/** `bench suite`: the shipped graded tasks on the shipped fixture repo, each in a direct and a /spec arm. */
+/** `bench suite`: the shipped graded tasks on the shipped fixture repo, each prompted directly. */
 export interface BenchSuiteArgs {
   readonly kind: "suite";
   readonly name: string;
   readonly label: string;
   readonly cases: ReadonlyArray<string>; // empty: every case
-  readonly arms: ReadonlyArray<BenchArm>; // direct only unless --arm says so
   readonly baseline: string; // the label the curve compares the others with
   readonly runs: number;
   readonly model: string;
-  readonly planModel: string; // the /spec arm's plan step (the skill plans on opus or fable only)
   readonly budget: number;
-  readonly maxSteps: number;
   readonly claude: string;
   readonly env: Readonly<Record<string, string>>;
   readonly claudeArgs: ReadonlyArray<string>;
@@ -94,12 +89,9 @@ function parseSuiteArgs(name: string, rest: ReadonlyArray<string>): BenchSuiteAr
   let label = "base";
   let baseline = "base";
   const cases: Array<string> = [];
-  const arms: Array<BenchArm> = [];
   let runs = 2;
   let model = "sonnet";
-  let planModel = "opus";
   let budget = 3;
-  let maxSteps = 8;
   let claude = "claude";
   const env: Record<string, string> = {};
   // headless runs cannot answer a permission prompt; the tasks are ours, in a throwaway fixture
@@ -113,19 +105,13 @@ function parseSuiteArgs(name: string, rest: ReadonlyArray<string>): BenchSuiteAr
     } else if (arg === "--label") label = value();
     else if (arg === "--baseline") baseline = value();
     else if (arg === "--case") cases.push(value());
-    else if (arg === "--arm") {
-      const arm = value();
-      if (arm !== "direct" && arm !== "spec") return "--arm needs direct or spec";
-      arms.push(arm);
-    } else if (arg === "--model") model = value();
-    else if (arg === "--plan-model") planModel = value();
+    else if (arg === "--model") model = value();
     else if (arg === "--claude") claude = value();
-    else if (arg === "--runs" || arg === "--max-steps") {
+    else if (arg === "--runs") {
       const n = Number(value());
       if (!Number.isInteger(n) || n < 1 || n > 20)
-        return `${arg} needs a whole number from 1 to 20`;
-      if (arg === "--runs") runs = n;
-      else maxSteps = n;
+        return "--runs needs a whole number from 1 to 20";
+      runs = n;
     } else if (arg === "--budget") {
       const n = Number(value());
       if (!Number.isFinite(n) || n <= 0) return "--budget needs a $ amount above 0";
@@ -143,7 +129,7 @@ function parseSuiteArgs(name: string, rest: ReadonlyArray<string>): BenchSuiteAr
   if (!SUITE_NAME_RE.test(label) || !SUITE_NAME_RE.test(baseline)) {
     return "bench suite --label and --baseline: lowercase letters, digits, _ - (up to 48, no dot)";
   }
-  if (cases.includes("") || model === "" || planModel === "" || claude === "") {
+  if (cases.includes("") || model === "" || claude === "") {
     return "a flag is missing its value";
   }
   return {
@@ -152,12 +138,9 @@ function parseSuiteArgs(name: string, rest: ReadonlyArray<string>): BenchSuiteAr
     label,
     baseline,
     cases,
-    arms: arms.length === 0 ? ["direct"] : [...new Set(arms)],
     runs,
     model,
-    planModel,
     budget,
-    maxSteps,
     claude,
     env,
     claudeArgs,

@@ -76,26 +76,6 @@ describe("single checks", () => {
     expect(checkClaude("2.1.293")).toEqual({ status: "ok", name: "claude", detail: "2.1.293" });
   });
 
-  it("/spec skill: optional; a stale managed copy warns", async () => {
-    const { checkSpecSkill } = await fresh();
-    const shipped = "abcd1234";
-    expect(checkSpecSkill({ installed: null, foreign: true, shipped }).detail).toContain(
-      "your own",
-    );
-    expect(checkSpecSkill({ installed: null, foreign: false, shipped })).toMatchObject({
-      status: "ok",
-      detail: "not installed (optional): cc-spend init",
-    });
-    expect(checkSpecSkill({ installed: shipped, foreign: false, shipped }).detail).toBe(
-      "vabcd1234",
-    );
-    expect(checkSpecSkill({ installed: "00000000", foreign: false, shipped })).toEqual({
-      status: "warn",
-      name: "/spec skill",
-      detail: "v00000000, this cc-spend ships vabcd1234; run: cc-spend statusline",
-    });
-  });
-
   it("formats each status", async () => {
     const { formatCheck } = await fresh();
     expect(formatCheck({ status: "ok", name: "a", detail: "b" })).toBe("✔ a: b");

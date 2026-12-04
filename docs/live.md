@@ -121,8 +121,8 @@ active session `sessionId`, `project`, `branch`, `turns`, `usd`, `model`,
 `warmUntil` = last main-thread turn + TTL, `recacheTokensIfCold` = the cached
 prefix), `scores` (`scorecard`) and `tips` (`adviseNow`), the same numbers the
 advisor view draws. `--session <id>` keeps the sessions whose id starts with
-it. Used by the `/spec` skill's context check to decide checkpoint or go on
-(context size, and a limit or the month budget near its end).
+it. Scripts can read it to decide whether to go on (context size, and a limit
+or the month budget near its end).
 
 ## `report --session` (`src/session-report.ts`)
 

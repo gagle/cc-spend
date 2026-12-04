@@ -2,7 +2,7 @@
 
 `cc-spend repeats` finds the tool calls the model made again and again: the same call, or the same shape with other
 paths, numbers or strings. Each group is a candidate for a deterministic script. A script runs without the model, so
-the next run costs no tokens. Code: `src/repeats.ts`. The `/spec` opt-in that calls it: `docs/spec-skill.md`.
+the next run costs no tokens. Code: `src/repeats.ts`.
 
 ## Flags
 
@@ -12,7 +12,7 @@ the next run costs no tokens. Code: `src/repeats.ts`. The `/spec` opt-in that ca
   no day filter unless a period is given.
 - `--session` can be repeated (id or id prefix, `sessionFiles` in `src/session-report.ts`). The subagent
   transcripts of the session are included.
-- `--since`: only calls at or after this time (the `/spec` task start). `--project`: only calls whose repo (else
+- `--since`: only calls at or after this time (a task's start). `--project`: only calls whose repo (else
   folder) is in this folder (see How calls are located). `--min`: the smallest count that is a repeat (default 2).
 
 Without `--session`, it skips the transcripts last written before the first day of the period (file mtime). It does

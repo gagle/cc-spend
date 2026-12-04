@@ -7,16 +7,12 @@ import type { StatuslineInstallResult } from "./statusline-install.js";
 const USAGE = `cc-spend <operation> [flags]
 
 Operations:
-  init              First-run setup: install the statusline and the /spec skill, pick work days and the
-                    monthly cap
-  statusline        Install/update the live usage statusline in ~/.claude/statusline.mjs (and update an
-                    installed /spec skill)
+  init              First-run setup: install the statusline, pick work days and the monthly cap
+  statusline        Install/update the live usage statusline in ~/.claude/statusline.mjs
   calendar          Open the live terminal calendar: stats, laboral days, day-$ edit (Team/Enterprise)
   settings          Arrange the statusline: which parts show, in what order, on how many lines
-  uninstall         Remove the managed statusline (restore your previous settings.json statusLine) and
-                    the /spec skill
-  doctor            Check Node, Claude Code, the statusline, hooks, the /spec skill and every account's
-                    files. --json
+  uninstall         Remove the managed statusline (restore your previous settings.json statusLine)
+  doctor            Check Node, Claude Code, the statusline, hooks and every account's files. --json
   report [period]   Where the $ went: total and trend, $ per day, what it paid for, a bar per row.
                     period: today | yesterday | week | month | <N>d | YYYY-MM | YYYY-MM-DD |
                     YYYY-MM-DD..YYYY-MM-DD (default week).
@@ -35,20 +31,20 @@ Operations:
                     context, tools, skills, time. --label <l> --prompt <text> | --prompt-file <path>
                     (repeat for steps: each a new session in the same folder, summed), --until "<cmd>"
                     (repeat the last step until it passes), --next-prompt "<cmd>" (a repeated step's
-                    prompt is its stdout, e.g. a /spec resume line), --max-steps <N> (10), --runs <N> (3),
+                    prompt is its stdout, e.g. a resume line), --max-steps <N> (10), --runs <N> (3),
                     --warmup <N> (1), --model <m>, --budget <$> (2 per step), --check "<cmd>" (must
                     pass), --env NAME=value, --claude <path>, --in-place, -- <claude args>.
                     --baseline <label>: repeat that label's prompt and flags (flags typed here win),
                     then compare; exit 1 when the change consumes more
   bench suite <name>
                     Shipped graded tasks (c1 small … c5 medium) on a shipped fixture repo, hidden checks;
-                    each case a bench <name>.<case>. --label <l> (base), --arm direct|spec (direct; repeat
-                    for both), --case <id> (repeat), --runs <N> (2, rounds interleaved, topped up),
-                    --model <m> (sonnet), --budget <$> (3 per step), --max-steps <N> (8),
-                    --baseline <l> (base), --env NAME=value, --claude <path>, -- <claude args>
+                    each case a bench <name>.<case>. --label <l> (base), --case <id> (repeat),
+                    --runs <N> (2, rounds interleaved, topped up), --model <m> (sonnet), --budget <$>
+                    (3 per step), --baseline <l> (base), --env NAME=value, --claude <path>,
+                    -- <claude args>
   bench curve <name>
                     $ per run by task complexity for every label of a suite: table, x ÷ baseline,
-                    /spec ÷ direct, ASCII chart. --baseline <l> (base), --json, --mermaid
+                    ASCII chart. --baseline <l> (base), --json, --mermaid
   bench compare <name> [<a> <b>]
                     Did the change consume less? Medians, Δ, what changed, verdict. --json
   repeats [period]  Tool calls the model repeated (same or same shape): count, est. $, the inputs that
@@ -81,7 +77,7 @@ async function askYesNo(question: string): Promise<boolean> {
 
 /**
  * First-run setup, all in the terminal: install the statusline (it is what detects the plan and captures
- * spend) and the /spec skill, then — for a dollar-budget plan — offer Mon–Fri laboral days for this month and the next, and
+ * spend), then — for a dollar-budget plan — offer Mon–Fri laboral days for this month and the next, and
  * open the calendar to adjust days and the cap. Pro/Max stop after the statusline.
  */
 async function runInitOperation(): Promise<number> {
@@ -103,15 +99,6 @@ async function runInitOperation(): Promise<number> {
   } else {
     const { installCaptureOnly } = await import("./statusline-capture-install.js");
     await installCaptureOnly();
-  }
-
-  if (
-    await askYesNo(
-      "Install/update the /spec skill? It plans a change as small tasks that resume after /clear. (recommended)",
-    )
-  ) {
-    const { formatSkillInstallMessage, installSpecSkill } = await import("./skill-install.js");
-    console.log(formatSkillInstallMessage(await installSpecSkill(() => Promise.resolve(true))));
   }
 
   const config = loadConfig(key);
@@ -181,10 +168,6 @@ async function runStatuslineOperation(): Promise<number> {
   await assertPersistentInstall();
   const { installStatusline } = await import("./statusline-install.js");
   console.log(formatStatuslineInstallMessage(await installStatusline()));
-  // A managed /spec skill updates with no prompt; a missing or foreign one stays as it is (init offers it).
-  const { formatSkillInstallMessage, installSpecSkill } = await import("./skill-install.js");
-  const skill = await installSpecSkill(() => Promise.resolve(false));
-  if (skill.installed) console.log(formatSkillInstallMessage(skill));
   return 0;
 }
 
@@ -219,8 +202,6 @@ async function runUninstallOperation(): Promise<number> {
       ? `Removed the managed statusline.${result.restoredFrom ? ` Restored statusLine from ${result.restoredFrom}.` : " Removed statusLine from settings.json."}`
       : "Nothing to remove — the managed statusline is not installed.",
   );
-  const { uninstallSpecSkill, SPEC_SKILL_DIR } = await import("./skill-install.js");
-  if (uninstallSpecSkill()) console.log(`Removed the /spec skill from ${SPEC_SKILL_DIR}.`);
   return 0;
 }
 

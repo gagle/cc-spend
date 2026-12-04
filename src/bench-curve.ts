@@ -93,28 +93,21 @@ export function ratio(
   return { times: b.usd / a.usd, proven: b.min > a.max || b.max < a.min };
 }
 
-/**
- * The pairs the report compares: `x.spec` with `x.direct` (same harness, two ways to prompt), and every
- * other label with `<baseline>.<same arm>` (same prompt, a harness change).
- */
+/** The pairs the report compares: every label with `<baseline>.<same arm>` (same prompt, a harness change). */
 export function curvePairs(
   labels: ReadonlyArray<string>,
   baseline: string,
 ): ReadonlyArray<{ readonly a: string; readonly b: string }> {
   const arm = (label: string): string => label.slice(label.lastIndexOf(".") + 1);
   const prefix = (label: string): string => label.slice(0, label.lastIndexOf("."));
-  const spec = labels
-    .filter((label) => arm(label) === "direct" && labels.includes(`${prefix(label)}.spec`))
-    .map((label) => ({ a: label, b: `${prefix(label)}.spec` }));
-  const harness = labels
+  return labels
     .filter((label) => prefix(label) !== baseline && labels.includes(`${baseline}.${arm(label)}`))
     .map((label) => ({ a: `${baseline}.${arm(label)}`, b: label }));
-  return [...spec, ...harness];
 }
 
 const CHART_ROWS = 10;
 
-/** The text report: $ table, spec ÷ direct, turns and peak context, then an ASCII chart of $ by case. */
+/** The text report: $ table, x ÷ baseline, turns and peak context, then an ASCII chart of $ by case. */
 export function renderCurve(
   name: string,
   points: ReadonlyArray<CurvePoint>,
@@ -201,10 +194,10 @@ function chart(
 ): ReadonlyArray<string> {
   const marks = new Map<string, string>();
   for (const label of labels) {
-    const preferred = label.endsWith(".direct") ? "d" : label.endsWith(".spec") ? "s" : "";
+    const preferred = label.endsWith(".direct") ? "d" : "";
     const taken = new Set(marks.values());
     // ponytail: 34 marks; past that the chart needs a legend per case
-    const free = `${preferred}123456789abcefghijklmnopqrtuvwxyz`
+    const free = `${preferred}123456789abcefghijklmnopqrstuvwxyz`
       .split("")
       .find((char) => !taken.has(char)) as string;
     marks.set(label, free);

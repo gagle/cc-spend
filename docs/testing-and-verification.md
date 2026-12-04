@@ -29,8 +29,7 @@ pnpm lint && pnpm typecheck && pnpm format:check && pnpm docs:check && pnpm shot
   `node:os` `homedir`; no real `~/.claude` is touched.
 - `e2e/cli.spec.ts` — the built binary in a temp HOME: help/errors, a
   first-run render (fast, no history written), garbage stdin, calendar notice
-  and non-TTY frame, the `/spec` skill install with its tools' self-tests. No
-  network: the refresher finds no token.
+  and non-TTY frame. No network: the refresher finds no token.
 
 ## Docs gate
 

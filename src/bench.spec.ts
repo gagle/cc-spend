@@ -202,12 +202,9 @@ describe("parseBenchArgs suite and curve", () => {
       label: "base",
       baseline: "base",
       cases: [],
-      arms: ["direct"],
       runs: 2,
       model: "sonnet",
-      planModel: "opus",
       budget: 3,
-      maxSteps: 8,
       claude: "claude",
       env: {},
       claudeArgs: ["--permission-mode", "bypassPermissions"],
@@ -224,20 +221,10 @@ describe("parseBenchArgs suite and curve", () => {
         "c1",
         "--case",
         "c3",
-        "--arm",
-        "spec",
-        "--arm",
-        "direct",
-        "--arm",
-        "spec",
         "--runs",
         "4",
-        "--max-steps",
-        "5",
         "--model",
         "opus",
-        "--plan-model",
-        "fable",
         "--budget",
         "1.5",
         "--claude",
@@ -253,12 +240,9 @@ describe("parseBenchArgs suite and curve", () => {
       label: "try",
       baseline: "old",
       cases: ["c1", "c3"],
-      arms: ["spec", "direct"],
       runs: 4,
       model: "opus",
-      planModel: "fable",
       budget: 1.5,
-      maxSteps: 5,
       claude: "/bin/c",
       env: { A: "1" },
       claudeArgs: ["--x"],
@@ -267,9 +251,8 @@ describe("parseBenchArgs suite and curve", () => {
 
   it("suite: every error", () => {
     const suite = (...rest: Array<string>): unknown => parseBenchArgs(["suite", "s", ...rest]);
-    expect(suite("--arm", "both")).toBe("--arm needs direct or spec");
+    expect(suite("--arm", "spec")).toBe("Unknown bench suite argument: --arm");
     expect(suite("--runs", "0")).toBe("--runs needs a whole number from 1 to 20");
-    expect(suite("--max-steps", "21")).toBe("--max-steps needs a whole number from 1 to 20");
     expect(suite("--budget", "0")).toBe("--budget needs a $ amount above 0");
     expect(suite("--env", "=x")).toBe("--env needs NAME=value");
     expect(suite("--what")).toBe("Unknown bench suite argument: --what");
@@ -278,7 +261,6 @@ describe("parseBenchArgs suite and curve", () => {
     expect(suite("--baseline", "")).toMatch(/--label and --baseline/);
     expect(suite("--case")).toBe("a flag is missing its value");
     expect(suite("--model", "")).toBe("a flag is missing its value");
-    expect(suite("--plan-model", "")).toBe("a flag is missing its value");
     expect(suite("--claude", "")).toBe("a flag is missing its value");
   });
 

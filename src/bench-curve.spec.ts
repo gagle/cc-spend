@@ -57,7 +57,7 @@ const point = (id: string, name: string, usd: number, min = usd, max = usd): Cur
   peak: 30_000,
   seconds: 20,
   claude: "2.1.0",
-  models: name.endsWith(".spec") ? ["opus-5-5", "sonnet-5-5"] : ["sonnet-5-5"],
+  models: name.startsWith("new.") ? ["opus-5-5", "sonnet-5-5"] : ["sonnet-5-5"],
 });
 
 describe("curvePoints", () => {
@@ -73,7 +73,7 @@ describe("curvePoints", () => {
             run(2, { ok: false }),
             run(5, { metrics: null }),
           ]),
-          label("base.spec", [run(4, { ok: false })], null),
+          label("new.direct", [run(4, { ok: false })], null),
         ],
       },
     ]);
@@ -114,15 +114,10 @@ describe("ratio and pairs", () => {
     expect(ratio(point("c1", "a", 1, 0.5, 2), point("c1", "b", 1.5, 1, 3)).proven).toBe(false);
   });
 
-  it("pairs: /spec with direct of the same label, other labels with the baseline's same arm", () => {
-    expect(
-      curvePairs(["base.direct", "base.spec", "try.direct", "try.spec", "solo.spec"], "base"),
-    ).toEqual([
-      { a: "base.direct", b: "base.spec" },
-      { a: "try.direct", b: "try.spec" },
+  it("pairs: every other label with the baseline's same arm", () => {
+    expect(curvePairs(["base.direct", "try.direct", "try.other", "base.other"], "base")).toEqual([
       { a: "base.direct", b: "try.direct" },
-      { a: "base.spec", b: "try.spec" },
-      { a: "base.spec", b: "solo.spec" },
+      { a: "base.other", b: "try.other" },
     ]);
     expect(curvePairs(["try.direct"], "base")).toEqual([]);
   });
@@ -134,9 +129,9 @@ describe("renderCurve", () => {
       "s",
       [
         point("c1", "base.direct", 0.1),
-        { ...point("c1", "base.spec", 0.5, 0.4, 0.6), dropped: 1 },
+        { ...point("c1", "new.direct", 0.5, 0.4, 0.6), dropped: 1 },
         point("c2", "base.direct", 0.3, 0.1, 0.9),
-        point("c2", "base.spec", 0.4, 0.2, 0.5),
+        point("c2", "new.direct", 0.4, 0.2, 0.5),
         point("c2", "try.direct", 1),
         point("c3", "base.direct", 1),
         point("c3", "odd", 1),
@@ -145,7 +140,7 @@ describe("renderCurve", () => {
     ).join("\n");
     expect(text).toContain("bench suite s: $ per run by task complexity");
     expect(text).toContain("$0.50 ($0.40-$0.60) n2 -1");
-    expect(text).toContain("base.spec ÷ base.direct");
+    expect(text).toContain("new.direct ÷ base.direct");
     expect(text).toContain("c1  5.00× · costs more · proven");
     expect(text).toContain("c2  1.33× · costs more · runs overlap");
     expect(text).toContain("try.direct ÷ base.direct");
@@ -153,14 +148,14 @@ describe("renderCurve", () => {
     expect(text).toMatch(/c3 {2}.* -/);
     expect(text).toContain("4 · 30.0k · 20s");
     expect(text).toContain(
-      "claude 2.1.0 · models: base.direct sonnet-5-5 · base.spec opus-5-5 + sonnet-5-5 · odd sonnet-5-5",
+      "claude 2.1.0 · models: base.direct sonnet-5-5 · new.direct opus-5-5 + sonnet-5-5 · odd sonnet-5-5 · try.direct sonnet-5-5",
     );
-    expect(text).toContain("legend: d base.direct · s base.spec · 1 odd · 2 try.direct");
+    expect(text).toContain("legend: d base.direct · 1 new.direct · 2 odd · 3 try.direct");
     expect(text).toContain("  *"); // c3: base.direct and odd at $1
     expect(text).toContain("API-equivalent estimate, not a bill.");
     const lessText = renderCurve("s", [
       point("c1", "base.direct", 1),
-      point("c1", "base.spec", 0.5),
+      point("c1", "new.direct", 0.5),
     ]);
     expect(lessText.join("\n")).toContain("0.50× · costs less");
     expect(renderCurve("s", [point("c1", "x", 1)]).join("\n")).toContain("legend: 1 x");
@@ -173,7 +168,7 @@ describe("mermaidCurve", () => {
       mermaidCurve([
         point("c2", "base.direct", 0.31),
         point("c1", "base.direct", 0.1),
-        point("c2", "base.spec", 1.24),
+        point("c2", "new.direct", 1.24),
       ]),
     ).toEqual([
       "```mermaid",
@@ -184,7 +179,7 @@ describe("mermaidCurve", () => {
       "  line [0.10, 0.31]",
       "  line [0.00, 1.24]",
       "```",
-      "Lines in order: base.direct, base.spec.",
+      "Lines in order: base.direct, new.direct.",
     ]);
   });
 });

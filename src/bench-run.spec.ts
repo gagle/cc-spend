@@ -368,6 +368,21 @@ describe("runBench with steps", () => {
     expect(saved?.recipe?.nextPrompt).toBe(nextPrompt);
   });
 
+  it("a step with its own model runs on it and keeps it in the recipe", async () => {
+    const { runBench, listLabels } = await fresh();
+    const steps = [
+      { kind: "text", value: "plan", model: "opus" },
+      { kind: "text", value: "do" },
+    ] as const;
+    expect(runBench(args({ warmup: 0, runs: 1, steps }), repo, () => undefined)).toBe(0);
+    const models = calls().map((call) => {
+      const argv = call.args as Array<string>;
+      return argv.includes("--model") ? argv[argv.indexOf("--model") + 1] : null;
+    });
+    expect(models[0]).toBe("opus");
+    expect(listLabels("spec")[0]?.recipe?.stepModels).toEqual(["opus", null]);
+  });
+
   it("a label saved before multi-step runs still loads and compares", async () => {
     const { runBench, compareBench, benchDir, listLabels } = await fresh();
     mkdirSync(benchDir("spec"), { recursive: true });
@@ -646,12 +661,9 @@ describe("bench suite", () => {
     label: "base",
     baseline: "base",
     cases: [],
-    arms: ["direct"],
     runs: 2,
     model: "sonnet",
-    planModel: "opus",
     budget: 1,
-    maxSteps: 3,
     claude,
     env: {},
     claudeArgs: [],
@@ -664,7 +676,7 @@ describe("bench suite", () => {
     const log: Array<string> = [];
     const out = runSuite(suite(), (line) => log.push(line), assets);
     expect(out.code).toBe(0);
-    expect(log[0]).toContain("2 case(s) × direct × 2 run(s), model sonnet, up to $4.0000");
+    expect(log[0]).toContain("2 case(s) × 2 run(s), model sonnet, up to $4.0000");
     expect(log.filter((line) => line.startsWith("  c")).map((line) => line.slice(0, 20))).toEqual([
       "  c1 direct run 1/2 ",
       "  c2 direct run 1/2 ",
@@ -708,38 +720,6 @@ describe("bench suite", () => {
     expect(() =>
       curveBench({ kind: "curve", name: "none", format: "text", baseline: "base" }, assets),
     ).toThrow("bench suite none has no counted run: cc-spend bench suite none");
-  }, 30_000);
-
-  it("the /spec arm: plan, then task steps until the spec tool says done", async () => {
-    const { runSuite, listLabels, benchDir } = await fresh();
-    expect(() => runSuite(suite({ arms: ["spec"] }), () => undefined, assets)).toThrow(
-      "the /spec arm needs the /spec skill",
-    );
-    const tool = path.join(fakeHome, ".claude", "skills", "spec", "spec-tool.mjs");
-    mkdirSync(path.dirname(tool), { recursive: true });
-    writeFileSync(tool, 'console.log("Spec done: no open task.");\n');
-    const out = runSuite(
-      suite({ arms: ["direct", "spec"], cases: ["c1"], runs: 1 }),
-      () => undefined,
-      assets,
-    );
-    expect(out.code).toBe(0);
-    const scratch = path.join(benchDir("s.c1"), "scratch");
-    expect(calls().map((call) => call.prompt)).toEqual([
-      "do c1",
-      "/spec do c1",
-      `Follow the main.md of the only spec folder under ${scratch}: run the next task on this session model (benchmark: no model switch), then stop.`,
-    ]);
-    const models = calls().map((call) => {
-      const argv = call.args as Array<string>;
-      return argv[argv.indexOf("--model") + 1];
-    });
-    expect(models).toEqual(["sonnet", "opus", "sonnet"]);
-    const spec = listLabels("s.c1").find((l) => l.label === "base.spec");
-    expect(spec?.recipe?.stepModels).toEqual(["opus", null]);
-    expect(spec?.recipe?.env).toEqual({ SPEC_HOME: scratch });
-    expect(spec?.runs[0]?.steps).toHaveLength(2);
-    expect(out.report).toContain("base.spec ÷ base.direct");
   }, 30_000);
 
   it("unknown case; round 1 with no counted run stops the suite", async () => {

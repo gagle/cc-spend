@@ -11,12 +11,11 @@ and hooks would point at files that are cleared later) and ask for
 
 1. Prints the resolved account.
 2. Asks to install the statusline (Y → full shim + prompt gate hook, n → capture-only line).
-3. Asks to install/update the `/spec` skill (`docs/spec-skill.md`).
-4. Pro/Max: stops ("nothing else to configure").
-5. Plan unknown: says to start one Claude Code session first.
-6. Team/Enterprise (or unknown): if this or next month has no laboral days,
+3. Pro/Max: stops ("nothing else to configure").
+4. Plan unknown: says to start one Claude Code session first.
+5. Team/Enterprise (or unknown): if this or next month has no laboral days,
    offers Monday–Friday for both.
-7. Team/Enterprise on a TTY: opens the calendar to adjust holidays and the cap.
+6. Team/Enterprise on a TTY: opens the calendar to adjust holidays and the cap.
 
 ## `cc-spend statusline`
 
@@ -27,8 +26,7 @@ Also installs both managed hooks and a `subagentStatusLine` (agent-panel rows:
 `Explore · find endpoints · 🤖 Sonnet 5.5 high · 41k (4%)`, a premium model
 drawn orange; a user's own `subagentStatusLine` is kept). Every
 `settings.json` write goes through a temp file and a rename. Idempotent; a
-foreign script is backed up first. A managed `/spec` skill is brought up to date
-with no prompt (a missing or foreign one is left as it is; `init` offers it).
+foreign script is backed up first.
 
 ## `cc-spend uninstall`
 
@@ -81,8 +79,7 @@ One line per check (`src/doctor.ts`), `✔` ok, `⚠` warn, `✖` fail; exit 1 w
 any check fails. Checks: Node ≥ 24, package version, `claude --version` (a
 warn when missing), the shim's version vs the shipped one, `settings.json`
 `statusLine` (a warn for the old 1 s `refreshInterval`), both managed hooks,
-the subagent line, the `/spec` skill (ok when missing or the user's own; a warn when
-the installed version differs from the shipped one), then per account each file's `schemaVersion` (garbled or
+the subagent line, then per account each file's `schemaVersion` (garbled or
 newer files fail), a dead `refresh.lock`, the age of the last usage reading
 and `feed.json`, and the plan (tier, subscription status, trial end; a warn
 when the subscription is not active) with the Claude Code version of the
@@ -117,15 +114,15 @@ to repeat the last one until a command passes; the steps sum into the run); appl
 less`, `consumes more`, `no clear change`). `bench run <name> --label <new> --baseline <old>` repeats the
 old label's prompt and flags (flags typed now win), then compares; exit 1 when the change consumes more.
 `bench suite <name>` runs the shipped graded tasks (c1 small to c5 medium) on a shipped fixture repo with
-hidden checks (`--arm spec` adds a `/spec` arm); `bench curve <name>` shows $ by task size per label.
+hidden checks; `bench curve <name>` shows $ by task size per label.
 See `docs/bench.md`.
 
 ## `cc-spend repeats`
 
 `repeats [period]` lists the tool calls the model repeated (the same call, or a Bash command of the same shape)
 with count, estimated $ and the inputs that change. Each one is a script to write. `--session <id>` (can be
-repeated) and `--since <ISO>` scope it to one `/spec` task; `--project <path>` to one repo; `--json` for
-`spec-tool.mjs repeats`. Read-only. See `docs/repeats.md`.
+repeated) and `--since <ISO>` scope it to one task; `--project <path>` to one repo; `--json` for
+scripts. Read-only. See `docs/repeats.md`.
 
 ## `cc-spend record`
 

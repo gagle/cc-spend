@@ -310,35 +310,16 @@ export function formatCheck(check: Check): string {
 }
 
 /** `cc-spend doctor`: one line per check; exit code 1 when any check fails. */
-/** The /spec skill: optional, so a missing or foreign one is fine; a stale managed one is a warning. */
-export function checkSpecSkill(status: {
-  readonly installed: string | null;
-  readonly foreign: boolean;
-  readonly shipped: string;
-}): Check {
-  if (status.foreign) return ok("/spec skill", "your own skill (kept)");
-  if (status.installed === null)
-    return ok("/spec skill", "not installed (optional): cc-spend init");
-  return status.installed === status.shipped
-    ? ok("/spec skill", `v${status.installed}`)
-    : warn(
-        "/spec skill",
-        `v${status.installed}, this cc-spend ships v${status.shipped}; run: cc-spend statusline`,
-      );
-}
-
 export async function doctorReport(now: Date = new Date()): Promise<{
   readonly text: string;
   readonly code: number;
   readonly checks: ReadonlyArray<Check>;
 }> {
-  const { specSkillStatus } = await import("./skill-install.js");
   const checks = [
     checkNode(process.versions.node),
     ok("cc-spend", packageVersion()),
     checkClaude(await claudeVersion()),
     ...checkStatusline(),
-    checkSpecSkill(specSkillStatus()),
     ...checkAccounts(now),
     checkIndex(lastPass(), now),
   ];
