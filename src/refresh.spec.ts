@@ -43,6 +43,13 @@ vi.mock("./anthropic-usage.js", async (importOriginal) => {
   };
 });
 
+const accountForTokenMock = vi.fn().mockResolvedValue(null);
+const reconcileMock = vi.fn().mockReturnValue("acct");
+vi.mock("./account.js", () => ({
+  accountForToken: (token: string) => accountForTokenMock(token) as unknown,
+  reconcileLogin: (account: unknown) => reconcileMock(account) as unknown,
+}));
+
 const latestMock = vi.fn().mockResolvedValue(null);
 vi.mock("./claude-code-version.js", async (importOriginal) => {
   const actual = await importOriginal<typeof VersionModule>();
@@ -183,6 +190,32 @@ describe("runRefresh", () => {
     // The index is complete (nothing behind): record #1 starts by itself.
     expect(existsSync(path.join(accountDir(), "records.json"))).toBe(true);
     expect(feed).toMatchObject({ record: { notice: null } });
+  });
+
+  it("a token of another account than ~/.claude.json's writes nothing under this key", async () => {
+    tokenMock.mockReturnValue({ token: "tok", expiresAt: null });
+    const pro = { email: "me@gmail.com", accountUuid: null, organizationType: "claude_pro" };
+    accountForTokenMock.mockResolvedValueOnce(pro);
+    reconcileMock.mockReturnValueOnce("me_gmail_com");
+    fetchUsageMock.mockClear();
+    writeFileSync(path.join(accountDir(), "refresh.lock"), "");
+    const { runRefresh } = await fresh();
+    expect(await runRefresh("acct", NOW)).toBe(0);
+    expect(reconcileMock).toHaveBeenCalledWith(pro);
+    expect(fetchUsageMock).not.toHaveBeenCalled();
+    expect(existsSync(path.join(accountDir(), "api-cache.json"))).toBe(false);
+    expect(existsSync(path.join(accountDir(), "refresh.lock"))).toBe(false);
+  });
+
+  it("an env token override skips the login check", async () => {
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "env";
+    tokenMock.mockReturnValue({ token: "env", expiresAt: null });
+    fetchUsageMock.mockResolvedValue({ failure: { error: "x", retryAfter: null } });
+    accountForTokenMock.mockClear();
+    const { runRefresh } = await fresh();
+    await runRefresh("acct", NOW);
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    expect(accountForTokenMock).not.toHaveBeenCalled();
   });
 
   it("no record starts while another index pass holds the lock", async () => {

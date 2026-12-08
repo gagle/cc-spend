@@ -3,6 +3,7 @@ import { closeSync, openSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { accountForToken, reconcileLogin } from "./account.js";
 import {
   fetchPlan,
   fetchUsageOutcome,
@@ -115,6 +116,13 @@ export async function runRefresh(accountKey: string, now: Date = new Date()): Pr
   try {
     const previous = loadApiCache(accountKey);
     const token = resolveOAuthAccessToken();
+    // The stored login can differ from ~/.claude.json's oauthAccount (the key this refresher was spawned
+    // for). Then the token's reading belongs to another account: record the mismatch, write nothing here;
+    // the next render resolves the right key and refreshes that one.
+    if (token && !process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+      const tokenAccount = await accountForToken(token.token);
+      if (tokenAccount && reconcileLogin(tokenAccount) !== accountKey) return 0;
+    }
     const outcome = token
       ? await fetchUsageOutcome(token.token)
       : { failure: { error: "no token", retryAfter: null } };

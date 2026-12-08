@@ -142,6 +142,13 @@ Every account is scoped by `accountKey()` under
   `/api/oauth/profile` once per token; the result is cached in
   `~/.config/cc-spend/profiles.json` under a token hash.
 - A one-time migration moves pre-multi-account files into `accounts/legacy/`.
+- `~/.claude.json`'s `oauthAccount` can name another login than the stored
+  token (seen: a Claude Code process wrote an older enterprise login back while
+  the Keychain held Pro). The refresher reads the token anyway: it resolves the
+  token's account (`accountForToken`, cached in `profiles.json`) and
+  `reconcileLogin` writes `login-check.json` (`seen` → `actual`) on a mismatch,
+  removes it on a match. Renders use `actual` while `oauthAccount` still equals
+  `seen`; the mismatched refresher writes nothing under the wrong key.
 
 ### Account switch
 

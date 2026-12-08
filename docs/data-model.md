@@ -17,6 +17,7 @@ Types live in `src/interfaces/config.interface.ts` and
   accounts/<accountKey>/refresh.lock     present while a refresher runs (stale after 30 s)
   accounts/<accountKey>/*.corrupt-<ms>   copy of a corrupt file, kept before re-seeding
   profiles.json                          token-hash → Account, for CLAUDE_CODE_OAUTH_TOKEN users
+  login-check.json                       { seen, actual } Account — refresher, when the token's login ≠ ~/.claude.json
   account-log.json                       { schemaVersion 1, switches: { t, key }[] } — render, on a login change
   previous-statusline.json               what install replaced; read by uninstall
   statusline.json                        { rows: PartId[][] } — written by `settings`, read by every render
