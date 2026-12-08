@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type * as NodeOs from "node:os";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -74,7 +74,7 @@ describe("account.ts", () => {
         JSON.stringify({ oauthAccount: { emailAddress: "global@example.com" } }),
       );
       fetchOauthProfileMock.mockResolvedValue({
-        account: { email_address: "override@example.com" },
+        account: { email: "override@example.com" },
         organization: { uuid: "uuid-2", organization_type: "claude_enterprise" },
       });
       const { resolveActiveAccount } = await freshAccountModule();
@@ -88,7 +88,7 @@ describe("account.ts", () => {
 
     it("caches the override's profile by token hash — one network call per token", async () => {
       process.env.CLAUDE_CODE_OAUTH_TOKEN = "session-token";
-      fetchOauthProfileMock.mockResolvedValue({ account: { email_address: "o@example.com" } });
+      fetchOauthProfileMock.mockResolvedValue({ account: { email: "o@example.com" } });
       const { resolveActiveAccount } = await freshAccountModule();
       await resolveActiveAccount();
       const again = await resolveActiveAccount();
@@ -98,11 +98,22 @@ describe("account.ts", () => {
       expect(readFileSync(cacheFile, "utf8")).not.toContain("session-token");
     });
 
+    it("re-fetches a cached profile without an email (cached before the field fix)", async () => {
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "session-token";
+      fetchOauthProfileMock.mockResolvedValueOnce({}).mockResolvedValueOnce({
+        account: { email: "o@example.com" },
+      });
+      const { resolveActiveAccount } = await freshAccountModule();
+      expect((await resolveActiveAccount())?.email).toBeNull();
+      expect((await resolveActiveAccount())?.email).toBe("o@example.com");
+      expect(fetchOauthProfileMock).toHaveBeenCalledTimes(2);
+    });
+
     it("an unreadable or non-object profile cache is ignored; a failed cache write is harmless", async () => {
       process.env.CLAUDE_CODE_OAUTH_TOKEN = "session-token";
       const dir = path.join(fakeHome, ".config", "cc-spend");
       mkdirSync(path.join(dir, "profiles.json"), { recursive: true }); // a directory: read and write both fail
-      fetchOauthProfileMock.mockResolvedValue({ account: { email_address: "o@example.com" } });
+      fetchOauthProfileMock.mockResolvedValue({ account: { email: "o@example.com" } });
       const { resolveActiveAccount } = await freshAccountModule();
       expect((await resolveActiveAccount())?.email).toBe("o@example.com");
       rmSync(path.join(dir, "profiles.json"), { recursive: true });
@@ -154,6 +165,66 @@ describe("account.ts", () => {
         accountUuid: null,
         organizationType: null,
       });
+    });
+  });
+
+  describe("reconcileLogin", () => {
+    const enterprise = {
+      email: "me@corp.com",
+      accountUuid: "uuid-e",
+      organizationType: "claude_enterprise",
+    };
+    const pro = { email: "me@gmail.com", accountUuid: "org-p", organizationType: "claude_pro" };
+    const checkFile = (): string => path.join(fakeHome, ".config", "cc-spend", "login-check.json");
+
+    function writeGlobal(account: typeof enterprise): void {
+      writeFileSync(
+        path.join(fakeHome, ".claude.json"),
+        JSON.stringify({
+          oauthAccount: {
+            emailAddress: account.email,
+            accountUuid: account.accountUuid,
+            organizationType: account.organizationType,
+          },
+        }),
+      );
+    }
+
+    it("a stale ~/.claude.json login resolves to the token's account until the file changes", async () => {
+      writeGlobal(enterprise);
+      const account = await freshAccountModule();
+      expect(account.reconcileLogin(pro)).toBe("me_gmail_com");
+      expect(await account.resolveActiveAccount()).toEqual(pro);
+      expect(account.resolveActiveAccountSync()).toEqual(pro);
+      writeGlobal({ ...enterprise, email: "other@corp.com" }); // a new login: the check no longer applies
+      expect((await account.resolveActiveAccount())?.email).toBe("other@corp.com");
+    });
+
+    it("a matching token removes the recorded mismatch", async () => {
+      writeGlobal(enterprise);
+      const account = await freshAccountModule();
+      account.reconcileLogin(pro);
+      expect(account.reconcileLogin(enterprise)).toBe("me_corp_com");
+      expect(existsSync(checkFile())).toBe(false);
+      expect(await account.resolveActiveAccount()).toEqual(enterprise);
+    });
+
+    it("no global login or no token email records nothing; a failed write keeps the global key", async () => {
+      const account = await freshAccountModule();
+      expect(account.reconcileLogin(pro)).toBe("default");
+      writeGlobal(enterprise);
+      expect(account.reconcileLogin({ ...pro, email: null })).toBe("me_corp_com");
+      expect(existsSync(checkFile())).toBe(false);
+      writeFileSync(path.join(fakeHome, ".config"), ""); // a file: mkdir fails
+      expect(account.reconcileLogin(pro)).toBe("me_corp_com");
+    });
+  });
+
+  describe("accountForToken", () => {
+    it("returns null when the profile fetch fails", async () => {
+      fetchOauthProfileMock.mockResolvedValue(null);
+      const { accountForToken } = await freshAccountModule();
+      expect(await accountForToken("tok")).toBeNull();
     });
   });
 

@@ -99,7 +99,7 @@ export function resolveOAuthAccessToken(): ResolvedToken | null {
 export interface OauthProfile {
   readonly account?: {
     readonly display_name?: string;
-    readonly email_address?: string;
+    readonly email?: string;
     readonly created_at?: string;
   };
   readonly organization?: {

@@ -19,7 +19,10 @@ Data flow: `docs/architecture.md` ("Statusline render"). Segment guards:
 3. Check the account's files in
    `~/.config/cc-spend/accounts/<accountKey>/`: `config.json`,
    `usage.json`, `api-cache.json` (`docs/data-model.md`). A wrong
-   `accountKey()` is a common cause of "stale" numbers.
+   `accountKey()` is a common cause of "stale" numbers; a wrong plan layout
+   (budget line on Pro, or the reverse) means `~/.claude.json`'s
+   `oauthAccount` differs from the stored token: see
+   `~/.config/cc-spend/login-check.json` (`docs/architecture.md`).
 4. Stale ⏱/🎫/cap: look at `api-cache.json` `fetchedAt`/`stale` and whether a
    `refresh.lock` is stuck (`src/refresh.ts`). Then `resolveRateLimits` in
    `src/statusline.ts` decides hook vs cache vs API.

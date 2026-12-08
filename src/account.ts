@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -20,11 +20,61 @@ interface RawOauthAccount {
   readonly organizationType?: string;
 }
 
-/** Sync-only resolution — just `~/.claude.json`'s global `oauthAccount`, no per-session token-override
- * lookup (that path needs a network call — see resolveActiveAccount). Used by callers that can't await, e.g.
- * the calendar's Ink `useState` initializer. */
+/** Sync-only resolution — `~/.claude.json`'s global `oauthAccount` (corrected by login-check.json), no
+ * per-session token-override lookup (that path needs a network call — see resolveActiveAccount). Used by
+ * callers that can't await, e.g. the calendar's Ink `useState` initializer. */
 export function resolveActiveAccountSync(): Account | null {
-  return readGlobalOauthAccount();
+  return correctedGlobalAccount();
+}
+
+// `~/.claude.json`'s oauthAccount can name another login than the stored credentials: a Claude Code process
+// that writes its in-memory config back can restore an older oauthAccount after a /login. The refresher
+// (which reads the token anyway) records the mismatch here; renders read one small file, no network.
+const LOGIN_CHECK_FILE = path.join(homedir(), ".config", "cc-spend", "login-check.json");
+
+interface LoginCheck {
+  readonly seen: Account; // ~/.claude.json's oauthAccount when the refresher checked
+  readonly actual: Account; // the account of the stored token
+}
+
+function sameAccount(a: Account, b: Account): boolean {
+  return (
+    a.email === b.email &&
+    a.accountUuid === b.accountUuid &&
+    a.organizationType === b.organizationType
+  );
+}
+
+function correctedGlobalAccount(): Account | null {
+  const global = readGlobalOauthAccount();
+  if (!global) return null;
+  try {
+    const check = JSON.parse(readFileSync(LOGIN_CHECK_FILE, "utf8")) as LoginCheck;
+    return sameAccount(check.seen, global) ? check.actual : global;
+  } catch {
+    return global; // no mismatch recorded (the normal case)
+  }
+}
+
+/**
+ * Refresher-side: compares the stored token's account with `~/.claude.json`'s oauthAccount. A different
+ * account writes login-check.json (renders then use the token's account); a match removes it. Returns the
+ * key renders will resolve to.
+ */
+export function reconcileLogin(tokenAccount: Account): string {
+  const global = readGlobalOauthAccount();
+  try {
+    if (global && tokenAccount.email && accountKey(global) !== accountKey(tokenAccount)) {
+      const check: LoginCheck = { seen: global, actual: tokenAccount };
+      mkdirSync(path.dirname(LOGIN_CHECK_FILE), { recursive: true });
+      writeFileSync(LOGIN_CHECK_FILE, JSON.stringify(check, null, 2));
+      return accountKey(tokenAccount);
+    }
+    rmSync(LOGIN_CHECK_FILE, { force: true });
+  } catch {
+    // A read-only home keeps the uncorrected account.
+  }
+  return accountKey(global);
 }
 
 function readGlobalOauthAccount(): Account | null {
@@ -80,24 +130,30 @@ function writeProfileCache(cache: Record<string, Account>): void {
 export async function resolveActiveAccount(): Promise<Account | null> {
   const envToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   if (envToken) {
-    const hash = tokenHash(envToken);
-    const cache = readProfileCache();
-    const cached = cache[hash];
-    if (cached) return cached;
-    const profile = await fetchOauthProfile(envToken);
-    if (profile) {
-      const account: Account = {
-        email: profile.account?.email_address ?? null,
-        accountUuid: profile.organization?.uuid ?? null,
-        organizationType: profile.organization?.organization_type ?? null,
-      };
-      writeProfileCache({ ...cache, [hash]: account });
-      return account;
-    }
+    const account = await accountForToken(envToken);
+    if (account) return account;
     // Override present but the fetch failed (offline, expired, ...) — fall through to the global file
     // rather than losing account scoping entirely.
   }
-  return readGlobalOauthAccount();
+  return correctedGlobalAccount();
+}
+
+/** The token's account via `/api/oauth/profile`, once per token (profiles.json); null when the fetch fails. */
+export async function accountForToken(token: string): Promise<Account | null> {
+  const hash = tokenHash(token);
+  const cache = readProfileCache();
+  const cached = cache[hash];
+  // Entries cached before the `account.email` field fix have a null email: fetch those again.
+  if (cached?.email) return cached;
+  const profile = await fetchOauthProfile(token);
+  if (!profile) return null;
+  const account: Account = {
+    email: profile.account?.email ?? null,
+    accountUuid: profile.organization?.uuid ?? null,
+    organizationType: profile.organization?.organization_type ?? null,
+  };
+  writeProfileCache({ ...cache, [hash]: account });
+  return account;
 }
 
 export interface OverageCreditGrantInfo {
