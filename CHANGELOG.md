@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.2](https://github.com/gagle/cc-spend/compare/v0.2.1...v0.2.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **account:** trust the stored login over a stale ~/.claude.json oauthAccount ([8e961b3](https://github.com/gagle/cc-spend/commit/8e961b3cce7c41fd7d89b04d7c85ab8330361b8c))
+* **account:** trust the stored login over a stale ~/.claude.json oauthAccount ([cc92baa](https://github.com/gagle/cc-spend/commit/cc92baa9c9254276352e743524b349ccd104bca4))
+
 ## [0.2.1](https://github.com/gagle/cc-spend/compare/v0.2.0...v0.2.1) (2026-12-04)
 
 
