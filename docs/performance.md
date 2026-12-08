@@ -30,8 +30,9 @@ bound and writes no history.
    operation runs.
 6. **O(1) rollover**, and **write skipping**: `lastUpdated` and `lastSeenAt`
    only move when needed, and `saveUsage` skips a write that changes nothing.
-7. **Profile cache** for `CLAUDE_CODE_OAUTH_TOKEN` users: one profile fetch per
-   token instead of one per render.
+7. **Profile cache** for `CLAUDE_CODE_OAUTH_TOKEN` users and the refresher's
+   login check: one profile fetch per token instead of one per render. The
+   render only reads `login-check.json` (absent in the normal case).
 
 Tried and dropped: Node's module compile cache made no measurable difference
 for this module count.
