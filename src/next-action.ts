@@ -15,12 +15,27 @@ export const COLD_ACTION_USD = 0.5;
 export const DEEP_CONTEXT_TOKENS = 150_000;
 
 /**
- * Claude Code's auto-compact trigger (v2.1.319): window − min(max output, 20k) − 13k, so 167k on a 200k
- * window and 967k on 1M. Its own "% until auto-compact" countdown starts 20k before that.
- * ponytail: assumes the default window; an `autoCompactWindow` / `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` the hook
- * payload does not carry compacts sooner (Claude Code's `used_percentage` ignores them too).
+ * Claude Code's auto-compact trigger: window − min(max output, 20k) − 13k, so 167k on a 200k window, 367k on
+ * a 400k one. Its own "% until auto-compact" countdown starts 20k before that.
  */
 export const autoCompactAt = (windowTokens: number): number => windowTokens - 20_000 - 13_000;
+
+/**
+ * The auto-compact window: `/autocompact`, `autoCompactWindow`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or the
+ * per-model "auto" window (400k on Opus 5.5), capped at the model's window. The payload does not name it,
+ * but `used_percentage` is the share of it (since Claude Code 2.1.337; before, of the model's window), so
+ * tokens ÷ % gives it, snapped to 10k. The % is rounded, so the guess is rough on a small context and
+ * close (±1%) by the time the trigger is near.
+ * ponytail: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` still compacts sooner unseen; no payload field carries it.
+ */
+export function compactWindow(context: HookPayload["context_window"]): number {
+  const size = context?.context_window_size ?? 0;
+  const tokens = context?.total_input_tokens ?? 0;
+  const pct = context?.used_percentage ?? 0;
+  if (size <= 0 || tokens <= 0 || pct <= 0) return size;
+  const guess = Math.round((tokens * 100) / pct / 10_000) * 10_000;
+  return Math.min(size, guess);
+}
 export const AUTO_COMPACT_SOON_TOKENS = 20_000;
 
 const money = (usd: number): string => `$${usd.toFixed(2)}`;
@@ -63,7 +78,7 @@ export function nextAction(
     }
   }
   const tokens = payload.context_window?.total_input_tokens ?? 0;
-  const windowTokens = payload.context_window?.context_window_size ?? 0;
+  const windowTokens = compactWindow(payload.context_window);
   if (windowTokens > 0 && tokens > 0) {
     const at = autoCompactAt(windowTokens);
     if (tokens >= at - AUTO_COMPACT_SOON_TOKENS) {
