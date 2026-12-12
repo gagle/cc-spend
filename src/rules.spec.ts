@@ -224,7 +224,7 @@ describe("coach rules", () => {
     const findings = coach(input({ rows: [row({ cacheRead: 10_000_000 })] }));
     expect(only(findings, "R5")).toMatchObject({
       evidence: "context above 200k tokens (deepest 10000k): $1.96 re-read",
-      fix: { kind: "setting", key: "autoCompactWindow", value: "200000" },
+      fix: { kind: "habit", text: "Keep /autocompact on auto; /clear for a new task" },
     });
     expect(only(findings, "R5")?.usd).toBeCloseTo(2 * 0.98);
     // A miss above 200k re-writes the deep part too: R5 counts it, R11 does not count it again.

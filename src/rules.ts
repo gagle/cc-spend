@@ -155,8 +155,8 @@ export const RULE_INFO: ReadonlyArray<RuleInfo> = [
     checks: "Turns with more than 200k tokens of context.",
     why: "Every turn, each tool call included, re-reads the whole context; the part above 200k is paid each time.",
     estimate: "Cache-read $ for the part above 200k, plus what cache misses re-wrote of it.",
-    fix: "Auto-compact before 200k (/autocompact 200k), or start fresh for a new task.",
-    action: "/compact earlier",
+    fix: "Keep /autocompact on auto; /clear or start fresh for a new task.",
+    action: "new task? /clear",
   },
   {
     id: "R6",
@@ -358,14 +358,10 @@ function deepContext(input: CoachInput): Draft | null {
     id: "R5",
     usd,
     evidence: `context above 200k tokens (deepest ${String(Math.round(deepest / 1000))}k): ${money(read)} re-read${rewrite > 0 ? `, ${money(rewrite)} re-written after misses` : ""}`,
-    // Only 1M windows pass 200k (200k ones auto-compact at 167k). This window caps them at 167k too; a
-    // CLAUDE_AUTOCOMPACT_PCT_OVERRIDE of 50 would still let a 1M window grow to 490k.
-    fix: {
-      kind: "setting",
-      key: "autoCompactWindow",
-      value: "200000",
-      text: "Auto-compact before 200k (/autocompact 200k)",
-    },
+    // No smaller autoCompactWindow: Claude Code's per-model auto window (400k on Opus 5.5) is tuned for cost,
+    // and an override adds compactions whose summary and cache re-write cost more than the reads they save
+    // when the session ends soon after. A new task in a fresh context avoids the deep reads with no summary.
+    fix: { kind: "habit", text: "Keep /autocompact on auto; /clear for a new task" },
   };
 }
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { CacheForecast } from "./cache-forecast.js";
 import type { HookPayload, StatuslineState } from "./interfaces/statusline.interface.js";
 import type { Runway } from "./limits-history.js";
-import { autoCompactAt, nextAction } from "./next-action.js";
+import { autoCompactAt, compactWindow, nextAction } from "./next-action.js";
 
 function forecast(overrides: Partial<CacheForecast> = {}): CacheForecast {
   return {
@@ -105,6 +105,23 @@ describe("nextAction", () => {
     ).toBeNull();
   });
 
+  it("compactWindow: tokens ÷ used_percentage, snapped to 10k, capped at the model window", () => {
+    const cw = (tokens: number, pct: number | null, size = 1_000_000) => ({
+      total_input_tokens: tokens,
+      used_percentage: pct,
+      context_window_size: size,
+    });
+    expect(compactWindow(cw(100_000, 25))).toBe(400_000);
+    expect(compactWindow(cw(150_000, 75, 1_000_000))).toBe(200_000);
+    expect(compactWindow(cw(366_000, 92))).toBe(400_000); // rounded % near the trigger
+    expect(compactWindow(cw(300_000, 30))).toBe(1_000_000); // auto = the model window
+    expect(compactWindow(cw(150_000, 75, 200_000))).toBe(200_000); // older Claude Code: % of the model
+    expect(compactWindow(cw(420_000, 100))).toBe(420_000); // past the window: at most the tokens
+    expect(compactWindow(cw(0, null))).toBe(1_000_000); // no messages yet
+    expect(compactWindow(cw(5_000, 0))).toBe(1_000_000);
+    expect(compactWindow(undefined)).toBe(0);
+  });
+
   it("auto-compact near: Claude Code's trigger, from its own countdown point on", () => {
     expect(autoCompactAt(200_000)).toBe(167_000);
     expect(autoCompactAt(1_000_000)).toBe(967_000);
@@ -123,6 +140,17 @@ describe("nextAction", () => {
     expect(text(near(520_000, 1_000_000), s)).toMatch(/^\/compact at the next break/); // 1M: deep
     expect(text(near(950_000, 1_000_000), s)).toBe(
       "/compact now, with a focus · auto-compact in 17k (at 967k)",
+    );
+    // 1M model on a 400k auto-compact window: used_percentage is the share of 400k
+    const auto = (tokens: number): HookPayload => ({
+      context_window: {
+        total_input_tokens: tokens,
+        context_window_size: 1_000_000,
+        used_percentage: Math.round((tokens / 400_000) * 100),
+      },
+    });
+    expect(text(auto(350_000), s)).toBe(
+      "/compact now, with a focus · auto-compact in 17k (at 367k)",
     );
     // cold cache stays first: what the next prompt costs matters more
     expect(

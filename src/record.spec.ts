@@ -363,7 +363,7 @@ describe("formatRecord", () => {
       history re-reads     40%    < 54%   ▅▅▄     ▼ 10pt better
 
       FIX NEXT
-        ✖ wasted $ 50%            → /compact earlier · ~$28/week
+        ✖ wasted $ 50%            → new task? /clear · ~$28/week
             share of $ the fixes in cc-spend insights would save
 
       FOCUS THIS WEEK  /compact before breaks (R4 Prompt cache re-paid)
@@ -405,7 +405,7 @@ describe("formatRecord", () => {
       history re-reads     40%    < 54%   ▅▅▄
 
       FIX NEXT
-        ✖ wasted $ 50%            → /compact earlier · ~$70/week
+        ✖ wasted $ 50%            → new task? /clear · ~$70/week
             share of $ the fixes in cc-spend insights would save
 
       FOCUS THIS WEEK  /compact before breaks (R4 Prompt cache re-paid)
