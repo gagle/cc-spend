@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.3](https://github.com/gagle/cc-spend/compare/v0.2.2...v0.2.3) (2026-12-12)
+
+
+### Features
+
+* **coach:** R5 keeps /autocompact on auto, /clear for a new task ([4c01934](https://github.com/gagle/cc-spend/commit/4c019349f45f3ab84294fdffbc8567ea55cb3e73))
+* follow Claude Code 2.1.337's per-model auto-compact window ([a4093ac](https://github.com/gagle/cc-spend/commit/a4093ac53e6ef342c4add12f8cd51c8f14d82178))
+
+
+### Bug Fixes
+
+* **statusline:** auto-compact warning uses the real auto-compact window ([ceb9233](https://github.com/gagle/cc-spend/commit/ceb92337591d07d3d17a4add0e0ee8941f18a1a8))
+
 ## [0.2.2](https://github.com/gagle/cc-spend/compare/v0.2.1...v0.2.2) (2026-12-08)
 
 
