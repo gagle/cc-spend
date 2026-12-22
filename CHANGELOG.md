@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.4](https://github.com/gagle/cc-spend/compare/v0.2.3...v0.2.4) (2026-12-22)
+
+
+### Features
+
+* **pricing:** support Opus 5.6 and Sonnet 5.6 ([fdf1b13](https://github.com/gagle/cc-spend/commit/fdf1b1343296bcb7d4b2ee48437e691c04167512))
+* **pricing:** support Opus 5.6 and Sonnet 5.6 ([0db79e9](https://github.com/gagle/cc-spend/commit/0db79e9b9f8c029e47012edf0055b580c427fb42))
+
 ## [0.2.3](https://github.com/gagle/cc-spend/compare/v0.2.2...v0.2.3) (2026-12-12)
 
 
