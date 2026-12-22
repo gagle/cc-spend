@@ -37,8 +37,8 @@
           },
           {
             "type": "command",
-            "command": "bash .claude/hooks/shots-check.sh",
-            "timeout": 60
+            "command": "p=$(cat); printf %s \"$p\" | bash .claude/hooks/sync-global.sh && printf %s \"$p\" | bash .claude/hooks/shots-check.sh",
+            "timeout": 90
           }
         ]
       }

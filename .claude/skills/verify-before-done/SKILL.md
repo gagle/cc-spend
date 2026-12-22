@@ -28,6 +28,8 @@ decision tree.
    change was only in `src/` (the installed script still spawns the built
    `cc-spend --statusline` binary). Skip only for docs-only work that
    did not run a build.
+   The Stop hook `.claude/hooks/sync-global.sh` does this when a turn ends; run it
+   yourself to test the live CLI before that.
    The global `cc-spend` must be a link to this repo, or the build never reaches
    it (nor the statusline and hooks, which load it by path; a shell alias would
    miss them). Check `ls -l "$(npm root -g)/@gllamas"`; if it is a plain folder
