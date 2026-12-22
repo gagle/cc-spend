@@ -28,6 +28,10 @@ decision tree.
    change was only in `src/` (the installed script still spawns the built
    `cc-spend --statusline` binary). Skip only for docs-only work that
    did not run a build.
+   The global `cc-spend` must be a link to this repo, or the build never reaches
+   it (nor the statusline and hooks, which load it by path; a shell alias would
+   miss them). Check `ls -l "$(npm root -g)/@gllamas"`; if it is a plain folder
+   (after `npm install -g` or a Node version change), run `npm link` first.
 4. Skip `test:e2e`/`build` only for a docs-only or single-spec change that
    doesn't touch `bin/`, `dist/` output, or CLI entrypoint behavior.
 5. Coverage is 100% (statements/branches/functions/lines,
