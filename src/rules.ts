@@ -15,7 +15,7 @@ import { parseRowKey, type Rollup, rollupUsd } from "./transcript-parse.js";
 export const MIN_FINDING_USD = 0.5;
 export const MAX_FINDINGS = 10;
 /** The model R1 suggests for subagents. */
-const SUBAGENT_MODEL = "claude-sonnet-5-5";
+const SUBAGENT_MODEL = "claude-sonnet-5-6";
 /** R6 (antiburn's cost outlier): above max($2, 3 × median), with at least 8 sessions to judge by. */
 const OUTLIER_MIN_USD = 2;
 const OUTLIER_FACTOR = 3;
@@ -24,17 +24,17 @@ const OUTLIER_MIN_SESSIONS = 8;
 const CARRY_SHARE_BAD = 0.57;
 /** R9: same family, a newer model at the same or a lower list price. */
 const REPLACEMENTS: Readonly<Record<string, string>> = {
-  "claude-opus-5": "claude-opus-5-5",
-  "claude-opus-4-8": "claude-opus-5-5",
-  "claude-opus-4-7": "claude-opus-5-5",
-  "claude-opus-4-6": "claude-opus-5-5",
-  "claude-opus-4-5": "claude-opus-5-5",
-  "claude-opus-4-1": "claude-opus-5-5",
-  "claude-opus-4": "claude-opus-5-5",
-  "claude-sonnet-4-5": "claude-sonnet-5-5",
-  "claude-sonnet-4": "claude-sonnet-5-5",
-  "claude-sonnet-5": "claude-sonnet-5-5",
-  "claude-sonnet-4-6": "claude-sonnet-5-5",
+  "claude-opus-5": "claude-opus-5-6",
+  "claude-opus-4-8": "claude-opus-5-6",
+  "claude-opus-4-7": "claude-opus-5-6",
+  "claude-opus-4-6": "claude-opus-5-6",
+  "claude-opus-4-5": "claude-opus-5-6",
+  "claude-opus-4-1": "claude-opus-5-6",
+  "claude-opus-4": "claude-opus-5-6",
+  "claude-sonnet-4-5": "claude-sonnet-5-6",
+  "claude-sonnet-4": "claude-sonnet-5-6",
+  "claude-sonnet-5": "claude-sonnet-5-6",
+  "claude-sonnet-4-6": "claude-sonnet-5-6",
   "claude-fable-5": "claude-fable-5-1",
   "claude-mythos-5": "claude-mythos-5-1",
 };
@@ -116,7 +116,7 @@ export const RULE_INFO: ReadonlyArray<RuleInfo> = [
     title: "Subagents on a premium model",
     checks: "Subagent turns on an Opus, Fable or Mythos model.",
     why: "Subagents mostly search and read; a premium model bills the same tokens at 2-5x Sonnet.",
-    estimate: "What those turns would cost less on Sonnet 5.5.",
+    estimate: "What those turns would cost less on Sonnet 5.6.",
     fix: "CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 (without FORCE, built-in agents such as Explore keep the main model), or model: in the agent file.",
     action:
       "subagents on Sonnet: CLAUDE_CODE_SUBAGENT_MODEL=sonnet CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1",

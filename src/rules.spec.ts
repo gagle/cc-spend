@@ -409,8 +409,8 @@ describe("coach rules", () => {
       }),
     );
     expect(only(findings, "R9")).toMatchObject({
-      usd: 1.4, // opus 4.8 → 5.5: $5 − $4; sonnet 4.6 → 5.5: $3 − $2 × 1.3
-      evidence: "claude-opus-4-8 → claude-opus-5-5, claude-sonnet-4-6 → claude-sonnet-5-5",
+      usd: 1.4, // opus 4.8 → 5.6: $5 − $4; sonnet 4.6 → 5.6: $3 − $2 × 1.3
+      evidence: "claude-opus-4-8 → claude-opus-5-6, claude-sonnet-4-6 → claude-sonnet-5-6",
       fix: { kind: "command", value: "/model" },
     });
   });
