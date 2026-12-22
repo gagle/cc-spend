@@ -12,6 +12,8 @@ import {
 describe("pricing.ts", () => {
   it.each([
     ["claude-opus-5-5", "claude-opus-5-5"],
+    ["claude-opus-5-6[1m]", "claude-opus-5-6"],
+    ["us.anthropic.claude-sonnet-5-6", "claude-sonnet-5-6"],
     ["Claude-Opus-5-5[1m]", "claude-opus-5-5"],
     ["us.anthropic.claude-sonnet-5-5", "claude-sonnet-5-5"],
     ["anthropic/claude-haiku-4-5-20251001", "claude-haiku-4-5"],
@@ -28,6 +30,16 @@ describe("pricing.ts", () => {
     expect(ratesFor("claude-fable-5-2")).toEqual({ input: 8, output: 40, cacheRead: 0.2 });
     expect(ratesFor("claude-fable-5-2", true)).toEqual({ input: 16, output: 80, cacheRead: 0.4 });
     expect(ratesFor("gpt-5")).toBeNull();
+  });
+
+  it("Opus 5.6 and Sonnet 5.6 cost the same as 5.5; only Opus has fast mode", () => {
+    expect(ratesFor("claude-opus-5-6")).toEqual({ input: 4, output: 20, cacheRead: 0.2 });
+    expect(ratesFor("claude-opus-5-6", true)).toEqual({ input: 8, output: 40, cacheRead: 0.4 });
+    expect(ratesFor("claude-sonnet-5-6")).toEqual({ input: 2, output: 10, cacheRead: 0.1 });
+    expect(fastModeBilled("claude-opus-5-6")).toBe(true);
+    expect(fastModeBilled("claude-sonnet-5-6")).toBe(false);
+    expect(tokenizerRatio("claude-sonnet-4-6", "claude-sonnet-5-6")).toBe(1.3);
+    expect(tokenizerRatio("claude-opus-5-5", "claude-opus-5-6")).toBe(1);
   });
 
   it("cache reads are 0.05× input on Sonnet 5.5, 0.1× on Sonnet 5", () => {
@@ -61,7 +73,7 @@ describe("pricing.ts", () => {
     expect(ratesFor("claude-sonnet-4-20250514")?.output).toBe(15);
   });
 
-  it("Opus 4.6 / 4.7 fast mode was 6× standard; today only 5.5 / 5 / 4.8 bill fast", () => {
+  it("Opus 4.6 / 4.7 fast mode was 6× standard; today only 5.6 / 5.5 / 5 / 4.8 bill fast", () => {
     expect(ratesFor("claude-opus-4-6", true)).toEqual({ input: 30, output: 150, cacheRead: 3 });
     expect(ratesFor("claude-opus-4-7", true)).toEqual({ input: 30, output: 150, cacheRead: 3 });
     expect(fastModeBilled("claude-opus-5-5")).toBe(true);

@@ -39,6 +39,15 @@ source area is documented. `pnpm docs:drift` lists docs whose sources changed
 in the current diff; the Stop hook `.claude/hooks/doc-drift-check.sh` runs it
 once per session.
 
+## Local install
+
+The global `cc-spend` is linked to the repo (`npm link`), so `dist/` is what the
+terminal, the statusline and the Claude Code hooks run. The Stop hook
+`.claude/hooks/sync-global.sh` builds and runs `cc-spend statusline` when a
+source is newer than its last sync. A type error keeps the last good `dist/` and
+is reported to Claude; a missing link is reported to the user. It skips
+worktrees. It runs before `shots-check.sh`, as both write `dist/`.
+
 ## README screenshots
 
 The images in `media/` come from the real renderers with made-up data:

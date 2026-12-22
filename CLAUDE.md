@@ -32,6 +32,10 @@ See `.claude/references/index.md` for pointers into `docs/` — load only the fi
 - The statusline render path never touches the network and spawns nothing but the detached refresher. Branch comes from `.git/HEAD`.
 - No UI framework in the calendar; operations lazy-import their modules. Measure with `scripts/bench.sh` against `docs/performance.md`.
 
+## Local install
+
+- After every change the built CLI must be live in the user's terminal and Claude Code statusline. The global `cc-spend` is linked to this repo (`npm link`); the Stop hook `.claude/hooks/sync-global.sh` builds and refreshes the statusline when sources changed. If it reports a build error or a missing link, fix that before finishing.
+
 <!-- code-review-graph MCP tools -->
 
 ## MCP Tools: code-review-graph

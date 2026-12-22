@@ -6,7 +6,7 @@ export interface ModelRates {
 }
 
 /**
- * Anthropic first-party list prices, $/MTok — snapshot 2026-11-11 of platform.claude.com/docs/en/about-claude/pricing.
+ * Anthropic first-party list prices, $/MTok — snapshot 2026-12-22 of platform.claude.com/docs/en/about-claude/pricing.
  * Unknown models stay unpriced (no $ shown) rather than guessed.
  * # ponytail: static snapshot; a price change needs a release. Upgrade path: honour Claude Code's
  * `modelPricing` setting, or fetch a pricing file.
@@ -14,7 +14,7 @@ export interface ModelRates {
 /** Date of the price snapshot below, plus `.N` when the index must be rebuilt for another reason (`.1`: read
  * Claude Code's `cost-state` lines; `.2`: count prompts and commands per day for `record`; `.4`: rewrite sources, tool waits and the 1h-TTL
  * what-if). A change makes the transcript index re-build its rows (see runIndexPass). */
-export const PRICES_VERSION = "2026-11-11.4";
+export const PRICES_VERSION = "2026-12-22";
 
 const RATES: Readonly<Record<string, ModelRates>> = {
   "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2 },
@@ -23,11 +23,13 @@ const RATES: Readonly<Record<string, ModelRates>> = {
   "claude-mythos-5-1": { input: 10, output: 50, cacheRead: 0.25 },
   "claude-fable-5": { input: 10, output: 50, cacheRead: 1 },
   "claude-mythos-5": { input: 10, output: 50, cacheRead: 1 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2 },
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2 },
   "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-opus-4-7": { input: 5, output: 25, cacheRead: 0.5 },
   "claude-opus-4-6": { input: 5, output: 25, cacheRead: 0.5 },
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1 },
   "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2 },
   "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3 },
@@ -52,6 +54,7 @@ const LONG_PROMPT_RATES: Readonly<Record<string, ModelRates>> = {
 const FAST_MODE_MULTIPLIER: Readonly<Record<string, number>> = {
   "claude-fable-5-2": 2,
   "claude-mythos-5-2": 2,
+  "claude-opus-5-6": 2,
   "claude-opus-5-5": 2,
   "claude-opus-5": 2,
   "claude-opus-4-8": 2,
